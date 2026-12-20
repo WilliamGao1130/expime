@@ -271,6 +271,15 @@ object ProbeRecorder {
         }
     }
 
+    /** Character removed from the editor by a delete key. */
+    fun onDelete(backward: Boolean, text: CharSequence?) {
+        if (!canRecord(2)) return
+        emit("dl", 2) {
+            put("dir", if (backward) "b" else "f")
+            put("txt", text?.toString() ?: "")
+        }
+    }
+
     // ----------------------------------------------------------- transcription
 
     fun onTaskStart(taskId: String, target: String) {
@@ -367,7 +376,7 @@ object ProbeRecorder {
                     writer.flush()
                     written += line.length + 1
                 } catch (_: Throwable) {
-                    runCatching { out?.close() }
+                    runCatching { writer.close() }
                     out = null
                     queue.offer(line)
                     Thread.sleep(500)

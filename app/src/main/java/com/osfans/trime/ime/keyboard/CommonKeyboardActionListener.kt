@@ -25,6 +25,7 @@ import com.osfans.trime.data.theme.model.LiquidKeyboard
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
 import com.osfans.trime.ime.feedback.InputFeedbackManager
+import com.osfans.trime.probe.ProbeRecorder
 import com.osfans.trime.ime.keyboard.KeyboardPage
 import com.osfans.trime.ime.page.InputNavigator
 import com.osfans.trime.ime.page.InputRoute
@@ -377,10 +378,29 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                 keyCode == KeyEvent.KEYCODE_MOVE_HOME ||
                 keyCode == KeyEvent.KEYCODE_MOVE_END
 
+            /**
+             * Records which character a delete key removes from the editor.
+             * Deletions inside a composition are Rime's business and already
+             * visible in the preedit, so they are skipped here.
+             */
+            private fun recordDeletion(keyCode: Int) {
+                val backward = when (keyCode) {
+                    KeyEvent.KEYCODE_DEL -> true
+                    KeyEvent.KEYCODE_FORWARD_DEL -> false
+                    else -> return
+                }
+                val composing = rime.run { isReady && statusCached.isComposing }
+                if (composing) return
+                val ic = service.currentInputConnection ?: return
+                val text = if (backward) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
+                ProbeRecorder.onDelete(backward, text)
+            }
+
             override fun onKey(
                 keyEventCode: Int,
                 metaState: Int,
             ) {
+                recordDeletion(keyEventCode)
                 // An uppercase letter key (e.g. from `{x: A}`) is passed to
                 // rime as the uppercase keysym with Shift, matching what a
                 // physical keyboard reports via the unicode char, so that

@@ -48,8 +48,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // The research build is not shrunk: R8 is memory hungry on small CI
+            // machines and obfuscation only gets in the way when reading logs.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
