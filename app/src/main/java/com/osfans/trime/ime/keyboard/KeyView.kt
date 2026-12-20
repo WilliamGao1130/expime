@@ -110,6 +110,8 @@ class KeyView(
                     probeLastY = event.y
                 }
 
+                MotionEvent.ACTION_CANCEL -> ProbeRecorder.onKeyCancel(probeSeq)
+
                 else -> {}
             }
         }
@@ -120,6 +122,7 @@ class KeyView(
                 seq = probeSeq,
                 behavior = behavior,
                 longPress = isFromLongPress,
+                rep = isFromLongPress && behavior == KeyBehavior.CLICK,
                 x = probeLastX,
                 y = probeLastY,
                 durationMs = if (probeDownAt > 0) SystemClock.uptimeMillis() - probeDownAt else -1L,
@@ -209,7 +212,6 @@ class KeyView(
         }
 
         onCancel = {
-            ProbeRecorder.onKeyCancel(probeSeq)
             deletedTextBuffer.clear()
             setPressedState(false)
             dismissPopupPreview()

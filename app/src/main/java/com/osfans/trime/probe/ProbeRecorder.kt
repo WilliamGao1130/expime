@@ -52,9 +52,13 @@ object ProbeRecorder {
     @Volatile private var passwordField = false
     @Volatile private var fileIndex = 0
     @Volatile private var keySeq = 0L
+    @Volatile private var candidateBatch = 0
+    @Volatile private var lastCandidateTexts: List<String> = emptyList()
+    @Volatile private var lastCandidateSel = -1
 
     private val queue = LinkedBlockingQueue<String>()
-    private val layoutIds = WeakHashMap<Keyboard, String>()
+    private val layoutSig = WeakHashMap<Keyboard, String>()
+    private val emittedLayouts = mutableSetOf<String>()
 
     fun init(context: Context) {
         if (initialized) return
@@ -142,8 +146,8 @@ object ProbeRecorder {
 
     // ------------------------------------------------------------------- keys
 
-    private fun layoutId(keyboard: Keyboard): String = synchronized(layoutIds) {
-        layoutIds.getOrPut(keyboard) {
+    private fun layoutId(keyboard: Keyboard): String = synchronized(layoutSig) {
+        layoutSig.getOrPut(keyboard) {
             val sig = buildString {
                 keyboard.keys.forEach {
                     append(it.index).append(':').append(it.row).append(':').append(it.column)
@@ -154,21 +158,25 @@ object ProbeRecorder {
                 }
             }
             val id = sig.hashCode().toUInt().toString(16)
-            emit("ly", 1) {
-                put("id", id)
-                putJsonArray("keys") {
-                    keyboard.keys.forEach {
-                        addJsonObject {
-                            put("i", it.index)
-                            put("r", it.row)
-                            put("c", it.column)
-                            put("x", it.x)
-                            put("y", it.y)
-                            put("w", it.width)
-                            put("h", it.height)
-                            put("exl", it.extraWidthLeft)
-                            put("exr", it.extraWidthRight)
-                            put("code", it.keyActions[KeyBehavior.CLICK]?.code ?: -1)
+            // The same layout is rebuilt whenever the theme or the window
+            // changes; emit its geometry only once per session.
+            if (emittedLayouts.add(id)) {
+                emit("ly", 1) {
+                    put("id", id)
+                    putJsonArray("keys") {
+                        keyboard.keys.forEach {
+                            addJsonObject {
+                                put("i", it.index)
+                                put("r", it.row)
+                                put("c", it.column)
+                                put("x", it.x)
+                                put("y", it.y)
+                                put("w", it.width)
+                                put("h", it.height)
+                                put("exl", it.extraWidthLeft)
+                                put("exr", it.extraWidthRight)
+                                put("code", it.keyActions[KeyBehavior.CLICK]?.code ?: -1)
+                            }
                         }
                     }
                 }
@@ -211,6 +219,7 @@ object ProbeRecorder {
         seq: Long,
         behavior: KeyBehavior,
         longPress: Boolean,
+        rep: Boolean,
         x: Float,
         y: Float,
         durationMs: Long,
@@ -221,6 +230,7 @@ object ProbeRecorder {
             put("i", key.index)
             put("beh", behavior.name)
             put("lp", longPress)
+            if (rep) put("rep", true)
             put("dur", durationMs)
             put("x", x)
             put("y", y)
@@ -245,7 +255,11 @@ object ProbeRecorder {
 
     fun onCandidates(candidates: Candidates) {
         if (!canRecord(2)) return
+        candidateBatch++
+        lastCandidateTexts = candidates.candidates.map { it.text }
+        lastCandidateSel = candidates.highlighted
         emit("cw", 2) {
+            put("cwid", candidateBatch)
             put("sel", candidates.highlighted)
             put("n", candidates.candidates.size)
             if (candidates is Candidates.Bulk) {
@@ -265,9 +279,15 @@ object ProbeRecorder {
 
     fun onCommit(text: String) {
         if (!canRecord(2)) return
+        val picked = lastCandidateTexts.indexOf(text)
         emit("cm", 2) {
             put("txt", text)
             put("len", text.length)
+            if (picked >= 0) {
+                put("cwid", candidateBatch)
+                put("ci", picked)
+                put("sel", lastCandidateSel)
+            }
         }
     }
 
