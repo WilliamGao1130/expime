@@ -13,13 +13,16 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import com.mikepenz.iconics.IconicsDrawable
 import com.mikepenz.iconics.utils.sizeDp
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.popup.PopupAction
 import com.osfans.trime.ime.popup.PopupDelegate
+import com.osfans.trime.probe.ProbeRecorder
 import com.osfans.trime.util.sp
 import splitties.dimensions.dp
 
@@ -40,6 +43,11 @@ class KeyView(
         get() = keyboardView.popup
 
     private val deletedTextBuffer = ArrayDeque<String>()
+
+    private var probeSeq = 0L
+    private var probeDownAt = 0L
+    private var probeLastX = 0f
+    private var probeLastY = 0f
 
     private var keyPressed = false
     override fun isPressed(): Boolean = keyPressed
@@ -88,7 +96,34 @@ class KeyView(
             showPopupPreview()
         }
 
+        onRawTouch = { event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    probeDownAt = event.eventTime
+                    probeLastX = event.x
+                    probeLastY = event.y
+                    probeSeq = ProbeRecorder.onKeyDown(keyboard, key, theme.name, event.x, event.y)
+                }
+
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                    probeLastX = event.x
+                    probeLastY = event.y
+                }
+
+                else -> {}
+            }
+        }
+
         onRelease = { behavior, isFromLongPress ->
+            ProbeRecorder.onKeyUp(
+                key = key,
+                seq = probeSeq,
+                behavior = behavior,
+                longPress = isFromLongPress,
+                x = probeLastX,
+                y = probeLastY,
+                durationMs = if (probeDownAt > 0) SystemClock.uptimeMillis() - probeDownAt else -1L,
+            )
             if (isFromLongPress) {
                 if (hasPopup) {
                     val triggerAction = PopupAction.TriggerAction(id)
@@ -174,6 +209,7 @@ class KeyView(
         }
 
         onCancel = {
+            ProbeRecorder.onKeyCancel(probeSeq)
             deletedTextBuffer.clear()
             setPressedState(false)
             dismissPopupPreview()

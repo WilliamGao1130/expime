@@ -7,8 +7,8 @@
 
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <!-- 输入法平台名称 -->
-    <string name="app_name_release">同文输入法</string>
-    <string name="app_name_debug">同文输入法（调试）</string>
+    <string name="app_name_release">EXPIME</string>
+    <string name="app_name_debug">EXPIME（调试）</string>
     <!-- 偏好设置 -->
     <string name="qq_group_1">同文 QQ 群 1</string>
     <string name="qq_group_2">同文 QQ 群 2</string>
@@ -268,4 +268,24 @@
     <string name="candidates_backspace">退格</string>
     <string name="candidates_page_up">上一页候选</string>
     <string name="candidates_page_down">下一页候选</string>
+    <string name="probe_title">数据采集</string>
+    <string name="probe_enabled">启用数据采集</string>
+    <string name="probe_enabled_summary">在本机记录按键命中区域与输入事件</string>
+    <string name="probe_level">采集级别</string>
+    <string name="probe_level_l1">L1：仅按键几何与时间</string>
+    <string name="probe_level_l2">L2：另含文本与候选词</string>
+    <string name="probe_level_l3">L3：另含应用与输入框类型</string>
+    <string name="probe_export">导出采集数据</string>
+    <string name="probe_export_summary">%1$d 个文件，%2$s</string>
+    <string name="probe_export_done">已导出 %1$d 条记录</string>
+    <string name="probe_export_failed">导出失败</string>
+    <string name="probe_clear">清空采集数据</string>
+    <string name="probe_clear_confirm">确定删除本机已采集的全部数据？</string>
+    <string name="probe_task">抄写任务</string>
+    <string name="probe_task_summary">照抄屏幕上显示的句子，提供基准文本</string>
+    <string name="probe_task_target">请照抄这句话</string>
+    <string name="probe_task_input">在此输入</string>
+    <string name="probe_task_next">下一句</string>
+    <string name="probe_task_finish">结束</string>
+    <string name="probe_task_done">已完成：%1$d</string>
 </resources>

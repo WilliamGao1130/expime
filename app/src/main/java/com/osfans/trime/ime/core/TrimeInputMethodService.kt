@@ -50,6 +50,7 @@ import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.composition.CandidatesView
 import com.osfans.trime.ime.feedback.InputFeedbackManager
+import com.osfans.trime.probe.ProbeRecorder
 import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.util.PackageNameCache
 import com.osfans.trime.util.any
@@ -242,6 +243,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onCreate() {
+        ProbeRecorder.init(this)
         rime = RimeDaemon.connect(javaClass.name)
         lifecycleScope.launch {
             jobs.consumeEach { it.join() }
@@ -677,6 +679,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         composingText = ""
         Timber.d("onStartInput: restarting=$restarting")
         editorGeneration++
+        ProbeRecorder.onEditorStart(this, attribute, attribute.packageName)
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         val pkgName = resolvePackageName(attribute)
         postRimeJob {
@@ -781,6 +784,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         lastCommittedText = text
         composingText = ""
+        ProbeRecorder.onCommit(text)
         InputFeedbackManager.textCommitSpeak(text)
     }
 

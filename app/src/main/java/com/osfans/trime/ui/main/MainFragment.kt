@@ -92,6 +92,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     R.drawable.ic_baseline_more_horiz_24,
                     NavigationRoute.Advanced,
                 )
+                addDestinationPreference(
+                    R.string.probe_title,
+                    R.drawable.ic_baseline_tune_24,
+                    NavigationRoute.DataCollection,
+                )
             }
         }
     }

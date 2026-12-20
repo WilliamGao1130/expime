@@ -61,6 +61,9 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
     var onMove: ((x: Float, y: Float, longPress: Boolean) -> Unit)? = null
     var onSwipe: ((behavior: KeyBehavior) -> Unit)? = null
 
+    /** Raw touch stream, used by the EXPIME data collection probe. */
+    var onRawTouch: ((event: MotionEvent) -> Unit)? = null
+
     var isRepeatable = false
     var isSlideCursor = false
     var isSlideDelete = false
@@ -81,6 +84,7 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        onRawTouch?.invoke(event)
         val x = event.x
         val y = event.y
         when (event.actionMasked) {

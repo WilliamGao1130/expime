@@ -7,8 +7,8 @@
 
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <!-- Input Method Platform Title -->
-    <string name="app_name_release">Trime</string>
-    <string name="app_name_debug">Trime (Debug)</string>
+    <string name="app_name_release">EXPIME</string>
+    <string name="app_name_debug">EXPIME (Debug)</string>
     <!-- Preference settings -->
     <string name="qq_group_1">Trime QQ group 1</string>
     <string name="qq_group_2">Trime QQ group 2</string>
@@ -272,4 +272,24 @@
     <string name="candidates_backspace">Backspace</string>
     <string name="candidates_page_up">Previous page of candidates</string>
     <string name="candidates_page_down">Next page of candidates</string>
+    <string name="probe_title">Data collection</string>
+    <string name="probe_enabled">Enable data collection</string>
+    <string name="probe_enabled_summary">Record key hit areas and input events locally on this device</string>
+    <string name="probe_level">Collection level</string>
+    <string name="probe_level_l1">L1: key geometry and timing</string>
+    <string name="probe_level_l2">L2: also text and candidates</string>
+    <string name="probe_level_l3">L3: also app and field type</string>
+    <string name="probe_export">Export collected data</string>
+    <string name="probe_export_summary">%1$d file(s), %2$s</string>
+    <string name="probe_export_done">Exported %1$d records</string>
+    <string name="probe_export_failed">Export failed</string>
+    <string name="probe_clear">Clear collected data</string>
+    <string name="probe_clear_confirm">Delete all collected data on this device?</string>
+    <string name="probe_task">Transcription task</string>
+    <string name="probe_task_summary">Type the shown sentence to provide ground-truth text</string>
+    <string name="probe_task_target">Type this sentence</string>
+    <string name="probe_task_input">Your input</string>
+    <string name="probe_task_next">Next</string>
+    <string name="probe_task_finish">Finish</string>
+    <string name="probe_task_done">Completed: %1$d</string>
 </resources>

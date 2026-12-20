@@ -50,6 +50,7 @@ class AppPrefs(
     val candidates = Candidates(shared).register()
     val clipboard = Clipboard(shared).register()
     val advanced = Advanced(shared).register()
+    val probe = Probe(shared).register()
 
     @Keep
     private val onSharedPreferenceChangeListener =
@@ -447,6 +448,32 @@ class AppPrefs(
             CLIPBOARD_MASK_SENSITIVE,
             true,
         ) { clipboardListening.getValue() }
+    }
+
+    /**
+     *  Data collection settings of the EXPIME research build.
+     */
+    class Probe(
+        shared: SharedPreferences,
+    ) : PreferenceDelegateOwner(shared, R.string.probe_title) {
+        companion object {
+            const val ENABLED = "probe_enabled"
+            const val LEVEL = "probe_level"
+        }
+
+        enum class Level(override val stringRes: Int) : PreferenceDelegateEnum {
+            L1(R.string.probe_level_l1),
+            L2(R.string.probe_level_l2),
+            L3(R.string.probe_level_l3),
+        }
+
+        val enabled = switch(R.string.probe_enabled, ENABLED, true, R.string.probe_enabled_summary)
+        val level = enum(
+            R.string.probe_level,
+            LEVEL,
+            Level.L1,
+            enableUiOn = { enabled.getValue() },
+        )
     }
 
     class Advanced(

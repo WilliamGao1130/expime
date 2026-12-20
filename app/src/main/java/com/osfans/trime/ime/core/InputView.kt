@@ -45,6 +45,7 @@ import com.osfans.trime.ime.page.InputRoute
 import com.osfans.trime.ime.page.TrimeInputPageFactory
 import com.osfans.trime.ime.popup.PopupDelegate
 import com.osfans.trime.ime.symbol.LiquidPage
+import com.osfans.trime.probe.ProbeRecorder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
@@ -491,9 +492,11 @@ class InputView(
                     it.data
                 }
                 broadcaster.onCompositionUpdate(data)
+                ProbeRecorder.onComposition(it.data.preedit)
             }
 
             is RimeMessage.BulkCandidatesMessage -> {
+                ProbeRecorder.onCandidates(it.data)
                 broadcaster.onCandidateListUpdate(it.data)
             }
 

@@ -21,7 +21,7 @@ android {
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "com.osfans.trime"
+        applicationId = "cn.org.bluepowerrobotics.expime"
         minSdk = 26
         targetSdk = 37
         versionCode = 20270101

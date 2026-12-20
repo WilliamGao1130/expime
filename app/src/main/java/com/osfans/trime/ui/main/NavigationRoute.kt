@@ -15,6 +15,7 @@ import com.osfans.trime.ui.main.settings.CandidatesSettingsFragment
 import com.osfans.trime.ui.main.settings.ClipboardSettingsFragment
 import com.osfans.trime.ui.main.settings.GeneralSettingsFragment
 import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
+import com.osfans.trime.ui.main.settings.ProbeSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
 import com.osfans.trime.ui.main.settings.schema.SchemaListFragment
 import com.osfans.trime.ui.main.settings.theme.ThemeSettingsFragment
@@ -54,6 +55,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object Advanced : NavigationRoute()
+
+    @Serializable
+    data object DataCollection : NavigationRoute()
 
     @Serializable
     data object Developer : NavigationRoute()
@@ -99,6 +103,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<AdvancedSettingsFragment, Advanced> {
                 label = ctx.getString(R.string.advanced)
+            }
+            fragment<ProbeSettingsFragment, DataCollection> {
+                label = ctx.getString(R.string.probe_title)
             }
             fragment<DeveloperFragment, Developer> {
                 label = ctx.getString(R.string.developer)
