@@ -337,6 +337,11 @@ object ProbeRecorder {
         return File(dir(context), name)
     }
 
+    /**
+     * Storage is not always reachable when the IME is created, for example
+     * before the first unlock of a direct-boot device: keep the queued records
+     * and retry instead of dropping them or dying.
+     */
     private fun writeLoop(context: Context) {
         var out: BufferedWriter? = null
         var written = 0L
@@ -345,17 +350,30 @@ object ProbeRecorder {
                 val line = queue.take()
                 if (out == null || written >= MAX_FILE_BYTES) {
                     runCatching { out?.close() }
-                    out = BufferedWriter(OutputStreamWriter(nextFile(context).outputStream(), Charsets.UTF_8))
+                    out = runCatching {
+                        BufferedWriter(OutputStreamWriter(nextFile(context).outputStream(), Charsets.UTF_8))
+                    }.getOrNull()
                     written = 0
                 }
-                out.write(line)
-                out.newLine()
-                out.flush()
-                written += line.length + 1
+                val writer = out
+                if (writer == null) {
+                    Thread.sleep(1000)
+                    queue.offer(line)
+                    continue
+                }
+                try {
+                    writer.write(line)
+                    writer.newLine()
+                    writer.flush()
+                    written += line.length + 1
+                } catch (_: Throwable) {
+                    runCatching { out?.close() }
+                    out = null
+                    queue.offer(line)
+                    Thread.sleep(500)
+                }
             }
         } catch (_: InterruptedException) {
-            runCatching { out?.close() }
-        } catch (_: Throwable) {
             runCatching { out?.close() }
         }
     }
