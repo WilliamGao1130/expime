@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Probe 日志分析：把 JSONL 还原成按键、编辑轨迹与抄写成绩。
+
+用法:
+    python3 tools/analyze_probe.py probe-*.jsonl [-o report.md] [--csv outdir]
+
+事件类型见 ProbeRecorder.kt：ss/ed/ly/kd/ku/kc/cp/cw/cm/dl/tk。
+"""
+
+import argparse
+import collections
+import json
+import statistics
+import sys
+
+
+def load(paths):
+    rows = []
+    for path in paths:
+        with open(path, encoding="utf-8") as fp:
+            for line in fp:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    return rows
+
+
+def group_by_session(rows):
+    sessions = collections.defaultdict(list)
+    for row in rows:
+        sessions[row.get("s", "?")].append(row)
+    return sessions
+
+
+def index_layouts(rows):
+    """布局 id -> {键下标: 几何}，只保留首次出现的快照。"""
+    layouts = {}
+    for row in rows:
+        if row.get("k") == "ly" and row.get("id") not in layouts:
+            layouts[row["id"]] = {key["i"]: key for key in row.get("keys", [])}
+    return layouts
+
+
+def merge_presses(rows):
+    """把 kd/ku/kc 归并成一次按键。
+
+    可连发键（退格等）会在同一次按下里吐出多条 ku，只有 rep 标记为真的
+    是连发 tick，必须丢掉；最后一条 ku 才是真正的抬手。
+    """
+    presses = []
+    by_seq = {}
+    repeats = 0
+    orphans = 0
+    cancels = 0
+    for row in rows:
+        kind = row.get("k")
+        if kind == "kd":
+            press = {
+                "seq": row["seq"],
+                "i": row["i"],
+                "ly": row.get("ly"),
+                "code": row.get("code"),
+                "label": row.get("label", ""),
+                "kw": row.get("kw", 0),
+                "kh": row.get("kh", 0),
+                "x": row.get("x", 0.0),
+                "y": row.get("y", 0.0),
+                "beh": None,
+                "dur": None,
+                "cancelled": False,
+            }
+            by_seq[press["seq"]] = press
+            presses.append(press)
+        elif kind == "ku":
+            if row.get("rep"):
+                repeats += 1
+                continue
+            press = by_seq.get(row.get("seq"))
+            if press is None:
+                orphans += 1
+                continue
+            press["beh"] = row.get("beh")
+            press["dur"] = row.get("dur")
+            press["x_up"] = row.get("x")
+            press["y_up"] = row.get("y")
+        elif kind == "kc":
+            press = by_seq.get(row.get("seq"))
+            if press is not None:
+                press["cancelled"] = True
+                cancels += 1
+    return presses, {"repeat_ticks": repeats, "orphan_up": orphans, "cancels": cancels}
+
+
+def norm(value, size):
+    return value / size if size else 0.0
+
+
+def edge_stats(press):
+    """落点离哪条边最近，以及归一化后的贴边程度（0=正中心，0.5=贴边）。"""
+    nx = norm(press["x"], press["kw"])
+    ny = norm(press["y"], press["kh"])
+    distances = {
+        "L": nx,
+        "R": 1.0 - nx,
+        "T": ny,
+        "B": 1.0 - ny,
+    }
+    edge = min(distances, key=distances.get)
+    return edge, distances[edge], nx, ny
+
+
+def key_metrics(presses):
+    buckets = collections.defaultdict(list)
+    for press in presses:
+        if press["beh"] is None or press["cancelled"]:
+            continue
+        buckets[press["i"]].append(press)
+
+    metrics = {}
+    for key_index, items in buckets.items():
+        edges = [edge_stats(p) for p in items]
+        durations = [p["dur"] for p in items if isinstance(p["dur"], (int, float)) and p["dur"] >= 0]
+        metrics[key_index] = {
+            "n": len(items),
+            "label": items[0]["label"],
+            "code": items[0]["code"],
+            "kw": items[0]["kw"],
+            "kh": items[0]["kh"],
+            "nx": statistics.fmean(e[2] for e in edges),
+            "ny": statistics.fmean(e[3] for e in edges),
+            "edge": collections.Counter(e[0] for e in edges),
+            "near_edge": sum(1 for e in edges if e[1] < 0.15) / len(edges),
+            "very_near_edge": sum(1 for e in edges if e[1] < 0.07) / len(edges),
+            "dur_median": statistics.median(durations) if durations else 0,
+            "long_press": sum(1 for p in items if p["beh"] != "CLICK"),
+        }
+    return metrics
+
+
+def candidate_stats(rows):
+    batches = {}
+    commits = 0
+    matched = 0
+    mismatched = 0
+    for row in rows:
+        if row.get("k") == "cw":
+            batches[row.get("cwid")] = row
+        elif row.get("k") == "cm":
+            commits += 1
+            cwid = row.get("cwid")
+            if cwid is None or cwid not in batches:
+                continue
+            matched += 1
+            if row.get("ci") != row.get("sel"):
+                mismatched += 1
+    return {"batches": len(batches), "commits": commits, "matched": matched, "sel_mismatch": mismatched}
+
+
+def edit_stats(rows):
+    shrinks = 0
+    prev = None
+    for row in rows:
+        if row.get("k") != "cp":
+            continue
+        preedit = row.get("p", "")
+        if prev is not None and len(preedit) < len(prev):
+            shrinks += 1
+        prev = preedit
+    deleted = [row.get("txt", "") for row in rows if row.get("k") == "dl"]
+    return {
+        "preedit_updates": sum(1 for row in rows if row.get("k") == "cp"),
+        "preedit_shrinks": shrinks,
+        "deletions": len(deleted),
+        "deleted_chars": "".join(deleted),
+    }
+
+
+def transcribe_stats(rows):
+    ends = [row for row in rows if row.get("k") == "tk" and row.get("phase") == "end"]
+    aborts = [row for row in rows if row.get("k") == "tk" and row.get("phase") == "abort"]
+    if not ends:
+        return {"tasks": 0, "aborts": len(aborts)}
+    lev = [row.get("lev", 0) for row in ends]
+    lengths = [len(row.get("target", "")) for row in ends]
+    return {
+        "tasks": len(ends),
+        "aborts": len(aborts),
+        "exact": sum(1 for v in lev if v == 0),
+        "lev_sum": sum(lev),
+        "lev_per_char": sum(lev) / max(1, sum(lengths)),
+        "first_err": [row.get("first_err", -1) for row in ends],
+    }
+
+
+def session_report(session, rows):
+    layouts = index_layouts(rows)
+    presses, quality = merge_presses(rows)
+    sysinfo = next((row for row in rows if row.get("k") == "ss"), {})
+    kinds = collections.Counter(row.get("k") for row in rows)
+    used_layouts = collections.Counter(p["ly"] for p in presses if p["ly"])
+    unknown = sum(1 for p in presses if p["ly"] not in layouts)
+    return {
+        "session": session,
+        "start": rows[0].get("t"),
+        "end": rows[-1].get("t"),
+        "events": len(rows),
+        "kinds": kinds,
+        "sysinfo": sysinfo,
+        "layouts": len(layouts),
+        "presses": presses,
+        "quality": quality,
+        "used_layouts": used_layouts,
+        "presses_without_layout": unknown,
+        "keys": key_metrics(presses),
+        "candidates": candidate_stats(rows),
+        "edits": edit_stats(rows),
+        "transcribe": transcribe_stats(rows),
+    }
+
+
+def fmt_pct(value):
+    return f"{value * 100:.1f}%"
+
+
+def render(reports):
+    out = ["# Probe 数据分析", ""]
+    for rep in reports:
+        info = rep["sysinfo"]
+        out += [
+            f"## 会话 `{rep['session']}`",
+            "",
+            f"- 版本 `{info.get('ver')}` ({info.get('code')})，{info.get('dev')}，API {info.get('sdk')}，{info.get('abi')}",
+            f"- 事件 {rep['events']} 条，布局 {rep['layouts']} 种，按键 {len(rep['presses'])} 次",
+            "",
+            "### 数据质量",
+            "",
+            "| 项 | 值 |",
+            "| --- | --- |",
+            f"| 连发 tick（已剔除） | {rep['quality']['repeat_ticks']} |",
+            f"| 孤立抬手 | {rep['quality']['orphan_up']} |",
+            f"| 真正取消 | {rep['quality']['cancels']} |",
+            f"| 无布局的按键 | {rep['presses_without_layout']} |",
+            "",
+            "### 编辑与候选",
+            "",
+            f"- 组词更新 {rep['edits']['preedit_updates']} 次，其中回缩 {rep['edits']['preedit_shrinks']} 次",
+            f"- 上屏后删除 {rep['edits']['deletions']} 次：`{rep['edits']['deleted_chars'][:40]}`",
+            f"- 候选批次 {rep['candidates']['batches']}，提交 {rep['candidates']['commits']}，"
+            f"可归属 {rep['candidates']['matched']}，高亮与实选不一致 {rep['candidates']['sel_mismatch']}",
+            "",
+        ]
+        task = rep["transcribe"]
+        if task["tasks"]:
+            out += [
+                "### 抄写任务",
+                "",
+                f"- 完成 {task['tasks']}，中止 {task['aborts']}，零错误 {task['exact']}",
+                f"- 总编辑距离 {task['lev_sum']}，每字 {task['lev_per_char']:.3f}",
+                "",
+            ]
+        out += [
+            "### 按键落点（按贴边率排序）",
+            "",
+            "| 键 | 标签 | 次数 | 最常贴边 | 距边<15% | 距边<7% | 时长中位数 | 非单击 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        ranked = sorted(rep["keys"].items(), key=lambda kv: kv[1]["near_edge"], reverse=True)
+        for key_index, m in ranked[:15]:
+            edge, _ = m["edge"].most_common(1)[0]
+            out.append(
+                f"| {key_index} | `{m['label']}` | {m['n']} | {edge} | {fmt_pct(m['near_edge'])} | "
+                f"{fmt_pct(m['very_near_edge'])} | {m['dur_median']:.0f}ms | {m['long_press']} |"
+            )
+        out.append("")
+    return "\n".join(out)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="分析 EXPIME probe JSONL")
+    parser.add_argument("paths", nargs="+")
+    parser.add_argument("-o", "--output")
+    args = parser.parse_args(argv)
+
+    rows = load(args.paths)
+    if not rows:
+        print("没有可解析的事件", file=sys.stderr)
+        return 1
+
+    reports = [session_report(s, rs) for s, rs in sorted(group_by_session(rows).items())]
+    text = render(reports)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fp:
+            fp.write(text)
+        print(f"已写入 {args.output}")
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
