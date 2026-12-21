@@ -73,6 +73,8 @@ def merge_presses(rows):
                 "beh": None,
                 "dur": None,
                 "cancelled": False,
+                "t": row.get("t", 0),
+                "t_up": row.get("t", 0),
             }
             by_seq[press["seq"]] = press
             presses.append(press)
@@ -89,6 +91,7 @@ def merge_presses(rows):
                 dup_up += 1
             press["beh"] = row.get("beh")
             press["dur"] = row.get("dur")
+            press["t_up"] = row.get("t", press["t"])
             press["x_up"] = row.get("x")
             press["y_up"] = row.get("y")
         elif kind == "kc":
@@ -151,6 +154,50 @@ def key_metrics(presses):
             "long_press": sum(1 for p in items if p["beh"] != "CLICK"),
         }
     return metrics
+
+
+BACKSPACE_LABELS = {"退格", "删除", "Backspace", "backspace", "⌫", "del"}
+
+
+def band_of(press):
+    if not press["kw"] or not press["kh"]:
+        return None
+    nx = norm(press["x"], press["kw"])
+    ny = norm(press["y"], press["kh"])
+    distance = min(nx, 1.0 - nx, ny, 1.0 - ny)
+    if distance < 0.07:
+        return "edge"
+    if distance < 0.15:
+        return "mid"
+    return "center"
+
+
+def correction_stats(presses):
+    """一次击键后 1.5 秒内是否紧跟退格。
+
+    这是"这一击打错了"的保守估计：立刻发现错误能抓到，打了一整段才回头删的抓
+    不到，所以结果是下限。精确归属需要 v2 记录退格前后的组词串。
+    """
+    ordered = sorted(
+        (p for p in presses if p["beh"] is not None and not p["cancelled"]),
+        key=lambda p: p["t_up"],
+    )
+    bands = collections.defaultdict(lambda: [0, 0])
+    for current, following in zip(ordered, ordered[1:]):
+        if current["label"] in BACKSPACE_LABELS:
+            continue
+        band = band_of(current)
+        if band is None:
+            continue
+        gap = following["t_up"] - current["t_up"]
+        bad = following["label"] in BACKSPACE_LABELS and 0 <= gap < 1500
+        bands[band][0] += 1
+        bands[band][1] += 1 if bad else 0
+    return {
+        band: {"n": total, "bad": bad, "rate": bad / total}
+        for band, (total, bad) in bands.items()
+        if total
+    }
 
 
 def candidate_stats(rows):
@@ -229,6 +276,7 @@ def session_report(session, rows):
         "presses_without_layout": unknown,
         "keys": key_metrics(presses),
         "candidates": candidate_stats(rows),
+        "corrections": correction_stats(presses),
         "edits": edit_stats(rows),
         "transcribe": transcribe_stats(rows),
     }
@@ -322,6 +370,22 @@ def render(reports):
                 f"{fmt_pct(m['very_near_edge'])} | {m['dur_median']:.0f}ms | {m['long_press']} |"
             )
         out.append("")
+        corr = rep["corrections"]
+        if corr:
+            out += [
+                "### 打错率（一击之后 1.5 秒内按退格）",
+                "",
+                "| 距最近键边 | 击键数 | 紧随退格 | 比例 |",
+                "| --- | --- | --- | --- |",
+            ]
+            names = {"edge": "<7%", "mid": "7–15%", "center": ">15%"}
+            for band in ("edge", "mid", "center"):
+                item = corr.get(band)
+                if item:
+                    out.append(
+                        f"| {names[band]} | {item['n']} | {item['bad']} | {fmt_pct(item['rate'])} |"
+                    )
+            out.append("")
     return "\n".join(out)
 
 
