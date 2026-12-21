@@ -54,6 +54,7 @@ def merge_presses(rows):
     presses = []
     by_seq = {}
     repeats = 0
+    dup_up = 0
     orphans = 0
     cancels = 0
     for row in rows:
@@ -76,13 +77,16 @@ def merge_presses(rows):
             by_seq[press["seq"]] = press
             presses.append(press)
         elif kind == "ku":
-            if row.get("rep"):
-                repeats += 1
-                continue
             press = by_seq.get(row.get("seq"))
             if press is None:
                 orphans += 1
                 continue
+            if row.get("rep"):
+                repeats += 1
+                continue
+            if press["beh"] is not None:
+                # 旧版本没有 rep 标记，连发 tick 也会走到这里，只能靠"同一 seq 多条抬手"识别
+                dup_up += 1
             press["beh"] = row.get("beh")
             press["dur"] = row.get("dur")
             press["x_up"] = row.get("x")
@@ -92,7 +96,12 @@ def merge_presses(rows):
             if press is not None:
                 press["cancelled"] = True
                 cancels += 1
-    return presses, {"repeat_ticks": repeats, "orphan_up": orphans, "cancels": cancels}
+    return presses, {
+        "repeat_ticks": repeats,
+        "duplicate_up": dup_up,
+        "orphan_up": orphans,
+        "cancels": cancels,
+    }
 
 
 def norm(value, size):
@@ -114,17 +123,20 @@ def edge_stats(press):
 
 
 def key_metrics(presses):
+    # 同一会话可能有多套布局，index 不能跨布局混用，必须带上布局 id
     buckets = collections.defaultdict(list)
     for press in presses:
         if press["beh"] is None or press["cancelled"]:
             continue
-        buckets[press["i"]].append(press)
+        buckets[(press["ly"], press["i"])].append(press)
 
     metrics = {}
-    for key_index, items in buckets.items():
+    for (layout, key_index), items in buckets.items():
         edges = [edge_stats(p) for p in items]
         durations = [p["dur"] for p in items if isinstance(p["dur"], (int, float)) and p["dur"] >= 0]
-        metrics[key_index] = {
+        metrics[(layout, key_index)] = {
+            "ly": layout or "",
+            "i": key_index,
             "n": len(items),
             "label": items[0]["label"],
             "code": items[0]["code"],
@@ -226,6 +238,39 @@ def fmt_pct(value):
     return f"{value * 100:.1f}%"
 
 
+def pooled(press_lists):
+    """跨会话汇总落点：距最近键边的归一化距离分布。"""
+    distances = []
+    per_label = collections.defaultdict(list)
+    for presses in press_lists:
+        for press in presses:
+            if press["beh"] is None or press["cancelled"]:
+                continue
+            if not press["kw"] or not press["kh"]:
+                continue
+            nx = norm(press["x"], press["kw"])
+            ny = norm(press["y"], press["kh"])
+            distance = min(nx, 1.0 - nx, ny, 1.0 - ny)
+            distances.append(distance)
+            per_label[press["label"]].append(distance)
+    if not distances:
+        return None
+    distances.sort()
+    total = len(distances)
+    quantiles = {
+        q: distances[min(total - 1, int(q / 100 * total))] for q in (10, 25, 50, 75, 90)
+    }
+    bands = {
+        t: sum(1 for d in distances if d < t) / total for t in (0.15, 0.10, 0.07, 0.05)
+    }
+    hot = []
+    for label, items in per_label.items():
+        if len(items) >= 20:
+            hot.append((sum(1 for d in items if d < 0.07) / len(items), label, len(items)))
+    hot.sort(reverse=True)
+    return {"total": total, "quantiles": quantiles, "bands": bands, "hot": hot[:8]}
+
+
 def render(reports):
     out = ["# Probe 数据分析", ""]
     for rep in reports:
@@ -241,6 +286,7 @@ def render(reports):
             "| 项 | 值 |",
             "| --- | --- |",
             f"| 连发 tick（已剔除） | {rep['quality']['repeat_ticks']} |",
+            f"| 重复抬手（已合并） | {rep['quality']['duplicate_up']} |",
             f"| 孤立抬手 | {rep['quality']['orphan_up']} |",
             f"| 真正取消 | {rep['quality']['cancels']} |",
             f"| 无布局的按键 | {rep['presses_without_layout']} |",
@@ -265,14 +311,14 @@ def render(reports):
         out += [
             "### 按键落点（按贴边率排序）",
             "",
-            "| 键 | 标签 | 次数 | 最常贴边 | 距边<15% | 距边<7% | 时长中位数 | 非单击 |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| 布局 | 键 | 标签 | 次数 | 最常贴边 | 距边<15% | 距边<7% | 时长中位数 | 非单击 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
-        ranked = sorted(rep["keys"].items(), key=lambda kv: kv[1]["near_edge"], reverse=True)
-        for key_index, m in ranked[:15]:
+        ranked = sorted(rep["keys"].values(), key=lambda m: m["near_edge"], reverse=True)
+        for m in ranked[:15]:
             edge, _ = m["edge"].most_common(1)[0]
             out.append(
-                f"| {key_index} | `{m['label']}` | {m['n']} | {edge} | {fmt_pct(m['near_edge'])} | "
+                f"| `{m['ly'][:4]}` | {m['i']} | `{m['label']}` | {m['n']} | {edge} | {fmt_pct(m['near_edge'])} | "
                 f"{fmt_pct(m['very_near_edge'])} | {m['dur_median']:.0f}ms | {m['long_press']} |"
             )
         out.append("")
@@ -292,6 +338,20 @@ def main(argv):
 
     reports = [session_report(s, rs) for s, rs in sorted(group_by_session(rows).items())]
     text = render(reports)
+    summary = pooled([rep["presses"] for rep in reports])
+    if summary:
+        text += "\n## 全部会话汇总\n\n"
+        text += f"- 有效按键 {summary['total']} 次\n"
+        text += "- 距最近键边的归一化距离：" + "，".join(
+            f"p{q}={v * 100:.1f}%" for q, v in summary["quantiles"].items()
+        ) + "\n"
+        text += "- 贴边比例：" + "，".join(
+            f"<{int(t * 100)}% {v * 100:.1f}%" for t, v in summary["bands"].items()
+        ) + "\n"
+        if summary["hot"]:
+            text += "\n| 键 | 次数 | 距边<7% |\n| --- | --- | --- |\n"
+            for ratio, label, count in summary["hot"]:
+                text += f"| `{label}` | {count} | {fmt_pct(ratio)} |\n"
     if args.output:
         with open(args.output, "w", encoding="utf-8") as fp:
             fp.write(text)
