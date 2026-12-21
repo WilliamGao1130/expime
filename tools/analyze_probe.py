@@ -180,8 +180,7 @@ def preedit_letters(snapshot):
 def align_segments(deleted, typed):
     """在被删段与重打段之间做最小编辑距离对齐。
 
-    返回 match/sub/del/ins 四组下标。范围只有一次退格到重打结束，长度差很小，
-    所以不会像整串对齐那样失控。
+    范围只有一次退格到重打结束，长度差很小，所以逐位比较会错位的地方这里不会。
     """
     n, m = len(deleted), len(typed)
     cost = [[0] * (m + 1) for _ in range(n + 1)]
@@ -201,7 +200,10 @@ def align_segments(deleted, typed):
     i, j = n, m
     while i > 0 or j > 0:
         if i and j and cost[i][j] == cost[i - 1][j - 1] + (0 if deleted[i - 1] == typed[j - 1] else 1):
-            (match if deleted[i - 1] == typed[j - 1] else sub).append((i - 1, j - 1))
+            if deleted[i - 1] == typed[j - 1]:
+                match.append((i - 1, j - 1))
+            else:
+                sub.append((i - 1, j - 1))
             i -= 1
             j -= 1
         elif i and cost[i][j] == cost[i - 1][j] + 1:
@@ -216,16 +218,16 @@ def align_segments(deleted, typed):
 def keystroke_labels(presses, rows):
     """给每次击键定性：正常 / 换字（打错）/ 多打 / 补打。
 
-    以相邻 preedit 快照求差：变短就是删除，变长且不在末尾就是补打；被删掉的
-    字母与随后重打的字母做局部对齐——相同的是连带删除，不同的是换字错误。
-    标签要等本轮组词结束才定稿，避免把临时输入当成事实。
+    相邻 preedit 快照相减：变短是删除，在已有字母之间变长是补打。被删掉的字母
+    与随后重打的字母做局部对齐——相同的是连带删除，不同的是换字错误。标签等本轮
+    组词结束才定稿，避免把临时输入当成事实。
     """
     known = {p["seq"] for p in presses}
     stack = []      # 组词串里现存的击键
     unbound = []    # 已按下、还没出现在组词串里的击键
     groups = []     # 待配对的删除组
     labels = {}
-    omissions = 0   # 组词串中间插进去的字母数（漏按后补打）
+    omissions = 0   # 插在已有字母之间的字母数（漏按后补打）
 
     def append_chars(chars):
         for ch in chars:
@@ -260,12 +262,22 @@ def keystroke_labels(presses, rows):
             if seq is not None:
                 labels[seq] = ("fill", "")
 
+    def close_trial():
+        for group in groups:
+            finalize(group)
+        groups.clear()
+        for seq, _ in stack:
+            if seq is not None:
+                labels[seq] = ("ok", "")
+        stack.clear()
+        unbound.clear()
+
     for row in sorted(rows, key=lambda r: r.get("t", 0)):
         kind = row.get("k")
         if kind == "kd":
-            label = row.get("label") or ""
+            label = (row.get("label") or "").lower()
             if row.get("seq") in known and len(label) == 1 and label.isascii() and label.isalpha():
-                unbound.append((row["seq"], label.lower()))
+                unbound.append((row["seq"], label))
         elif kind == "cp":
             text = preedit_letters(row.get("p", ""))
             alive = "".join(ch for _, ch in stack)
@@ -279,46 +291,29 @@ def keystroke_labels(presses, rows):
             ):
                 tail += 1
             removed = stack[head:len(stack) - tail] if tail else stack[head:]
-            if removed:
+            if removed and "".join(ch for _, ch in removed) == alive[head:len(alive) - tail]:
                 if groups:
                     finalize(groups.pop())
                 groups.append({"removed": list(removed), "typed": []})
+            else:
+                removed = []
             stack = stack[:head] + (stack[len(stack) - tail:] if tail else [])
             added = text[head:len(text) - tail] if tail else text[head:]
             if added:
                 if not removed and head < len(alive) - tail:
-                    # 插在已有字母之间：属于漏按后补打，不是按错键
                     omissions += len(added)
                 append_chars(added)
             if not text:
-                for group in groups:
-                    finalize(group)
-                groups = []
-                for seq, _ in stack:
-                    if seq is not None:
-                        labels[seq] = ("ok", "")
-                stack = []
-                unbound = []
+                close_trial()
         elif kind == "cm":
-            for group in groups:
-                finalize(group)
-            groups = []
-            for seq, _ in stack:
-                if seq is not None:
-                    labels[seq] = ("ok", "")
-            stack = []
-            unbound = []
-    for group in groups:
-        finalize(group)
-    for seq, _ in stack:
-        if seq is not None:
-            labels.setdefault(seq, ("ok", ""))
+            close_trial()
+    close_trial()
     return labels, omissions
 
 
 def error_report(presses, rows):
     labels, omissions = keystroke_labels(presses, rows)
-    bands = collections.defaultdict(lambda: collections.Counter())
+    bands = collections.defaultdict(collections.Counter)
     pairs = collections.Counter()
     for press in presses:
         item = labels.get(press["seq"])
@@ -331,7 +326,12 @@ def error_report(presses, rows):
         bands[band][kind] += 1
         if kind == "sub" and aimed:
             pairs[(press["label"], aimed)] += 1
-    return {"bands": bands, "pairs": pairs.most_common(8), "judged": len(labels), "omissions": omissions}
+    return {
+        "bands": bands,
+        "pairs": pairs.most_common(8),
+        "judged": len(labels),
+        "omissions": omissions,
+    }
 
 
 def candidate_stats(rows):
