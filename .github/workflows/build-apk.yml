@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 BluePower Robotics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Builds the EXPIME research APK on GitHub Actions.
+#
+# Required repository secrets:
+#   KEYSTORE_BASE64          base64 of the signing keystore (.jks)
+#   KEYSTORE_STORE_PASSWORD  keystore password
+#   KEYSTORE_KEY_ALIAS       key alias
+#   KEYSTORE_KEY_PASSWORD    key password
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'expime-*'
+
+env:
+  CI_NAME: GitHub Actions
+  BUILD_ABI: arm64-v8a
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" \
+            "ndk;30.0.16248370" "cmake;4.1.2"
+
+      - name: Write signing configuration
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 is not configured" >&2
+            exit 1
+          fi
+          {
+            echo "keyBase64=$KEYSTORE_BASE64"
+            echo "storePassword=$KEYSTORE_STORE_PASSWORD"
+            echo "keyAlias=$KEYSTORE_KEY_ALIAS"
+            echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: expime-apk
+          path: app/build/outputs/apk/release/*.apk
