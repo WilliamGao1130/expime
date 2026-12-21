@@ -6,7 +6,9 @@
 package com.osfans.trime.probe
 
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -43,6 +45,8 @@ class TranscribeActivity : AppCompatActivity() {
     private var taskId = ""
     private var completed = 0
     private var active = false
+    private var deviation = -1
+    private var deviationText = ""
 
     private lateinit var targetView: TextView
     private lateinit var input: EditText
@@ -78,6 +82,22 @@ class TranscribeActivity : AppCompatActivity() {
             hint = getString(R.string.probe_task_input)
             minLines = 3
             setSingleLine(false)
+            addTextChangedListener(
+                object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) {
+                        // 打错又改回来时，最终文本与目标一致，只有这里能留下错误的痕迹
+                        if (!active || deviation >= 0) return
+                        val text = s?.toString().orEmpty()
+                        if (text.isEmpty()) return
+                        if (!targets[current].startsWith(text)) {
+                            deviation = text.commonPrefixWith(targets[current]).length
+                            deviationText = text.take(80)
+                        }
+                    }
+                },
+            )
         }
         root.addView(
             input,
@@ -119,6 +139,8 @@ class TranscribeActivity : AppCompatActivity() {
         targetView.text = targets[current]
         input.setText("")
         active = true
+        deviation = -1
+        deviationText = ""
         progressView.text = getString(R.string.probe_task_done, completed)
         ProbeRecorder.onTaskStart(taskId, targets[current])
         input.requestFocus()
@@ -130,7 +152,7 @@ class TranscribeActivity : AppCompatActivity() {
         if (typed.isEmpty()) {
             ProbeRecorder.onTaskAbort(taskId, targets[current], typed)
         } else {
-            ProbeRecorder.onTaskEnd(taskId, targets[current], typed)
+            ProbeRecorder.onTaskEnd(taskId, targets[current], typed, deviation, deviationText)
         }
         active = false
         completed++

@@ -47,11 +47,17 @@ object ProbeRecorder {
     private const val MAX_FILE_BYTES = 16L * 1024 * 1024
     private const val MAX_CANDIDATES = 20
 
+    /** Trime 在组词串里用这个字符标出光标位置。 */
+    private const val CARET = '‸'
+
     @Volatile private var initialized = false
     @Volatile private var session = ""
     @Volatile private var passwordField = false
     @Volatile private var fileIndex = 0
     @Volatile private var keySeq = 0L
+    @Volatile private var lastPreedit = ""
+    @Volatile private var pendingBackspace = false
+    @Volatile private var pendingCaret = 0
     @Volatile private var candidateBatch = 0
     @Volatile private var lastCandidateTexts: List<String> = emptyList()
     @Volatile private var lastCandidateSel = -1
@@ -247,10 +253,48 @@ object ProbeRecorder {
     // ------------------------------------------------------------- candidates
 
     fun onComposition(preedit: String?) {
+        val raw = preedit ?: ""
+        val previous = lastPreedit
+        lastPreedit = raw
+        if (pendingBackspace) {
+            pendingBackspace = false
+            if (canRecord(2)) {
+                emit("bd", 2) {
+                    put("pre", stripCaret(previous))
+                    put("cur", pendingCaret)
+                    put("del", removedChar(previous, pendingCaret, raw))
+                    put("after", stripCaret(raw))
+                }
+            }
+        }
         if (!canRecord(2)) return
         emit("cp", 2) {
-            put("p", preedit ?: "")
+            put("p", raw)
         }
+    }
+
+    /**
+     * Called for a delete key pressed while a composition is open. Rime owns
+     * that text, so the editor buffer tells us nothing; the deleted character is
+     * worked out when the next composition snapshot arrives.
+     */
+    fun onBackspaceInComposition() {
+        if (!canRecord(2)) return
+        val raw = lastPreedit
+        if (raw.isEmpty()) return
+        val marker = raw.indexOf(CARET)
+        val caret = if (marker < 0) raw.length else marker
+        pendingBackspace = true
+        pendingCaret = raw.substring(0, caret).count { it != CARET }
+    }
+
+    private fun stripCaret(text: String): String = text.filter { it != CARET }
+
+    private fun removedChar(before: String, caret: Int, after: String): String {
+        val plain = stripCaret(before)
+        if (caret <= 0 || caret > plain.length) return ""
+        // 串变短了才说明退格生效，删掉的是光标左侧那个字符
+        return if (stripCaret(after).length < plain.length) plain.substring(caret - 1, caret) else ""
     }
 
     fun onCandidates(candidates: Candidates) {
@@ -277,12 +321,13 @@ object ProbeRecorder {
         }
     }
 
-    fun onCommit(text: String) {
+    fun onCommit(text: String, cursor: Int) {
         if (!canRecord(2)) return
         val picked = lastCandidateTexts.indexOf(text)
         emit("cm", 2) {
             put("txt", text)
             put("len", text.length)
+            put("cur", cursor)
             if (picked >= 0) {
                 put("cwid", candidateBatch)
                 put("ci", picked)
@@ -292,11 +337,13 @@ object ProbeRecorder {
     }
 
     /** Character removed from the editor by a delete key. */
-    fun onDelete(backward: Boolean, text: CharSequence?) {
+    fun onDelete(backward: Boolean, text: CharSequence?, cursor: Int) {
         if (!canRecord(2)) return
         emit("dl", 2) {
             put("dir", if (backward) "b" else "f")
             put("txt", text?.toString() ?: "")
+            put("cur", cursor)
+            if (text.isNullOrEmpty()) put("empty", true)
         }
     }
 
@@ -311,7 +358,7 @@ object ProbeRecorder {
         }
     }
 
-    fun onTaskEnd(taskId: String, target: String, typed: String) {
+    fun onTaskEnd(taskId: String, target: String, typed: String, deviation: Int, deviationText: String) {
         if (!canRecord(2)) return
         emit("tk", 2) {
             put("id", taskId)
@@ -320,6 +367,9 @@ object ProbeRecorder {
             put("typed", typed)
             put("lev", editDistance(target, typed))
             put("first_err", firstMismatch(target, typed))
+            // 抄写时打错又改回来的情况：记下第一次偏离目标的那一刻
+            put("dev_at", deviation)
+            put("dev_txt", deviationText)
         }
     }
 

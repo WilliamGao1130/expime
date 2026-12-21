@@ -172,32 +172,166 @@ def band_of(press):
     return "center"
 
 
-def correction_stats(presses):
-    """一次击键后 1.5 秒内是否紧跟退格。
+def preedit_letters(snapshot):
+    """组词串里夹着分隔空格和 ‸ 光标标记，只保留 ASCII 字母。"""
+    return "".join(ch for ch in snapshot.lower() if ch.isascii() and ch.isalpha())
 
-    这是"这一击打错了"的保守估计：立刻发现错误能抓到，打了一整段才回头删的抓
-    不到，所以结果是下限。精确归属需要 v2 记录退格前后的组词串。
+
+def align_segments(deleted, typed):
+    """在被删段与重打段之间做最小编辑距离对齐。
+
+    返回 match/sub/del/ins 四组下标。范围只有一次退格到重打结束，长度差很小，
+    所以不会像整串对齐那样失控。
     """
-    ordered = sorted(
-        (p for p in presses if p["beh"] is not None and not p["cancelled"]),
-        key=lambda p: p["t_up"],
-    )
-    bands = collections.defaultdict(lambda: [0, 0])
-    for current, following in zip(ordered, ordered[1:]):
-        if current["label"] in BACKSPACE_LABELS:
+    n, m = len(deleted), len(typed)
+    cost = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        cost[i][0] = i
+    for j in range(m + 1):
+        cost[0][j] = j
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            same = deleted[i - 1] == typed[j - 1]
+            cost[i][j] = min(
+                cost[i - 1][j] + 1,
+                cost[i][j - 1] + 1,
+                cost[i - 1][j - 1] + (0 if same else 1),
+            )
+    match, sub, only_deleted, only_typed = [], [], [], []
+    i, j = n, m
+    while i > 0 or j > 0:
+        if i and j and cost[i][j] == cost[i - 1][j - 1] + (0 if deleted[i - 1] == typed[j - 1] else 1):
+            (match if deleted[i - 1] == typed[j - 1] else sub).append((i - 1, j - 1))
+            i -= 1
+            j -= 1
+        elif i and cost[i][j] == cost[i - 1][j] + 1:
+            only_deleted.append(i - 1)
+            i -= 1
+        else:
+            only_typed.append(j - 1)
+            j -= 1
+    return {"match": match, "sub": sub, "del": only_deleted, "ins": only_typed}
+
+
+def keystroke_labels(presses, rows):
+    """给每次击键定性：正常 / 换字（打错）/ 多打 / 补打。
+
+    以相邻 preedit 快照求差：变短就是删除，变长且不在末尾就是补打；被删掉的
+    字母与随后重打的字母做局部对齐——相同的是连带删除，不同的是换字错误。
+    标签要等本轮组词结束才定稿，避免把临时输入当成事实。
+    """
+    known = {p["seq"] for p in presses}
+    stack = []      # 组词串里现存的击键
+    unbound = []    # 已按下、还没出现在组词串里的击键
+    groups = []     # 待配对的删除组
+    labels = {}
+    omissions = 0   # 组词串中间插进去的字母数（漏按后补打）
+
+    def append_chars(chars):
+        for ch in chars:
+            seq = None
+            for index, (candidate, letter) in enumerate(unbound):
+                if letter == ch:
+                    seq = candidate
+                    unbound.pop(index)
+                    break
+            stack.append((seq, ch))
+            if groups:
+                groups[-1]["typed"].append((seq, ch))
+
+    def finalize(group):
+        if not group["removed"]:
+            return
+        ops = align_segments([c for _, c in group["removed"]], [c for _, c in group["typed"]])
+        for i, _ in ops["match"]:
+            seq = group["removed"][i][0]
+            if seq is not None:
+                labels[seq] = ("ok", "")
+        for i, j in ops["sub"]:
+            seq = group["removed"][i][0]
+            if seq is not None:
+                labels[seq] = ("sub", group["typed"][j][1])
+        for i in ops["del"]:
+            seq = group["removed"][i][0]
+            if seq is not None:
+                labels[seq] = ("extra", "")
+        for j in ops["ins"]:
+            seq = group["typed"][j][0]
+            if seq is not None:
+                labels[seq] = ("fill", "")
+
+    for row in sorted(rows, key=lambda r: r.get("t", 0)):
+        kind = row.get("k")
+        if kind == "kd":
+            label = row.get("label") or ""
+            if row.get("seq") in known and len(label) == 1 and label.isascii() and label.isalpha():
+                unbound.append((row["seq"], label.lower()))
+        elif kind == "cp":
+            text = preedit_letters(row.get("p", ""))
+            alive = "".join(ch for _, ch in stack)
+            head = 0
+            while head < min(len(alive), len(text)) and alive[head] == text[head]:
+                head += 1
+            tail = 0
+            while (
+                tail < min(len(alive), len(text)) - head
+                and alive[len(alive) - 1 - tail] == text[len(text) - 1 - tail]
+            ):
+                tail += 1
+            removed = stack[head:len(stack) - tail] if tail else stack[head:]
+            if removed:
+                if groups:
+                    finalize(groups.pop())
+                groups.append({"removed": list(removed), "typed": []})
+            stack = stack[:head] + (stack[len(stack) - tail:] if tail else [])
+            added = text[head:len(text) - tail] if tail else text[head:]
+            if added:
+                if not removed and head < len(alive) - tail:
+                    # 插在已有字母之间：属于漏按后补打，不是按错键
+                    omissions += len(added)
+                append_chars(added)
+            if not text:
+                for group in groups:
+                    finalize(group)
+                groups = []
+                for seq, _ in stack:
+                    if seq is not None:
+                        labels[seq] = ("ok", "")
+                stack = []
+                unbound = []
+        elif kind == "cm":
+            for group in groups:
+                finalize(group)
+            groups = []
+            for seq, _ in stack:
+                if seq is not None:
+                    labels[seq] = ("ok", "")
+            stack = []
+            unbound = []
+    for group in groups:
+        finalize(group)
+    for seq, _ in stack:
+        if seq is not None:
+            labels.setdefault(seq, ("ok", ""))
+    return labels, omissions
+
+
+def error_report(presses, rows):
+    labels, omissions = keystroke_labels(presses, rows)
+    bands = collections.defaultdict(lambda: collections.Counter())
+    pairs = collections.Counter()
+    for press in presses:
+        item = labels.get(press["seq"])
+        if item is None:
             continue
-        band = band_of(current)
+        band = band_of(press)
         if band is None:
             continue
-        gap = following["t_up"] - current["t_up"]
-        bad = following["label"] in BACKSPACE_LABELS and 0 <= gap < 1500
-        bands[band][0] += 1
-        bands[band][1] += 1 if bad else 0
-    return {
-        band: {"n": total, "bad": bad, "rate": bad / total}
-        for band, (total, bad) in bands.items()
-        if total
-    }
+        kind, aimed = item
+        bands[band][kind] += 1
+        if kind == "sub" and aimed:
+            pairs[(press["label"], aimed)] += 1
+    return {"bands": bands, "pairs": pairs.most_common(8), "judged": len(labels), "omissions": omissions}
 
 
 def candidate_stats(rows):
@@ -276,7 +410,7 @@ def session_report(session, rows):
         "presses_without_layout": unknown,
         "keys": key_metrics(presses),
         "candidates": candidate_stats(rows),
-        "corrections": correction_stats(presses),
+        "errors": error_report(presses, rows),
         "edits": edit_stats(rows),
         "transcribe": transcribe_stats(rows),
     }
@@ -370,21 +504,30 @@ def render(reports):
                 f"{fmt_pct(m['very_near_edge'])} | {m['dur_median']:.0f}ms | {m['long_press']} |"
             )
         out.append("")
-        corr = rep["corrections"]
-        if corr:
+        err = rep["errors"]
+        if err["bands"]:
             out += [
-                "### 打错率（一击之后 1.5 秒内按退格）",
+                "### 击键定性（组词内精确对齐）",
                 "",
-                "| 距最近键边 | 击键数 | 紧随退格 | 比例 |",
-                "| --- | --- | --- | --- |",
+                f"- 可判定 {err['judged']} 击，其中组词内补打 {err['omissions']} 处（漏按，不计入键位错误）",
+                "",
+                "| 距最近键边 | 判定 | 正常 | 换字 | 换字率 | 多打 | 补打 |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
             ]
             names = {"edge": "<7%", "mid": "7–15%", "center": ">15%"}
             for band in ("edge", "mid", "center"):
-                item = corr.get(band)
-                if item:
-                    out.append(
-                        f"| {names[band]} | {item['n']} | {item['bad']} | {fmt_pct(item['rate'])} |"
-                    )
+                counter = err["bands"].get(band)
+                if not counter:
+                    continue
+                total = sum(counter.values())
+                out.append(
+                    f"| {names[band]} | {total} | {counter['ok']} | {counter['sub']} | "
+                    f"{fmt_pct(counter['sub'] / total)} | {counter['extra']} | {counter['fill']} |"
+                )
+            if err["pairs"]:
+                out += ["", "| 实际按到 → 本意 | 次数 |", "| --- | --- |"]
+                for (hit, aimed), count in err["pairs"]:
+                    out.append(f"| `{hit}` → `{aimed}` | {count} |")
             out.append("")
     return "\n".join(out)
 

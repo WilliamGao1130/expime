@@ -390,10 +390,13 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     else -> return
                 }
                 val composing = rime.run { isReady && statusCached.isComposing }
-                if (composing) return
+                if (composing) {
+                    if (backward) ProbeRecorder.onBackspaceInComposition()
+                    return
+                }
                 val ic = service.currentInputConnection ?: return
                 val text = if (backward) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
-                ProbeRecorder.onDelete(backward, text)
+                ProbeRecorder.onDelete(backward, text, ic.getSelectionStart())
             }
 
             override fun onKey(
