@@ -377,20 +377,29 @@ object ProbeRecorder {
 
     // ----------------------------------------------------------- transcription
 
-    fun onTaskStart(taskId: String, target: String) {
+    fun onTaskStart(taskId: String, target: String, mode: String = "zh") {
         if (!canRecord(2)) return
         emit("tk", 2) {
             put("id", taskId)
             put("phase", "start")
+            put("mode", mode)
             put("target", target)
         }
     }
 
-    fun onTaskEnd(taskId: String, target: String, typed: String, deviation: Int, deviationText: String) {
+    fun onTaskEnd(
+        taskId: String,
+        target: String,
+        typed: String,
+        deviation: Int,
+        deviationText: String,
+        mode: String = "zh",
+    ) {
         if (!canRecord(2)) return
         emit("tk", 2) {
             put("id", taskId)
             put("phase", "end")
+            put("mode", mode)
             put("target", target)
             put("typed", typed)
             put("lev", editDistance(target, typed))
@@ -401,11 +410,12 @@ object ProbeRecorder {
         }
     }
 
-    fun onTaskAbort(taskId: String, target: String, typed: String) {
+    fun onTaskAbort(taskId: String, target: String, typed: String, mode: String = "zh") {
         if (!canRecord(2)) return
         emit("tk", 2) {
             put("id", taskId)
             put("phase", "abort")
+            put("mode", mode)
             put("target", target)
             put("typed", typed)
         }

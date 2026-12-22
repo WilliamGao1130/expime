@@ -125,6 +125,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
             android:parentActivityName=".ui.main.MainActivity"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
 
+        <activity
+            android:name=".probe.PinyinDrillActivity"
+            android:exported="false"
+            android:label="@string/probe_drill"
+            android:parentActivityName=".ui.main.MainActivity"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
         <!-- Using an activity alias to disable/enable the app icon in the launcher -->
         <activity-alias
             android:name="com.osfans.trime.MainLauncherAlias"

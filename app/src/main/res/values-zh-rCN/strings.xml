@@ -288,4 +288,11 @@
     <string name="probe_task_next">下一句</string>
     <string name="probe_task_finish">结束</string>
     <string name="probe_task_done">已完成：%1$d</string>
+    <string name="probe_drill">拼音输入练习</string>
+    <string name="probe_drill_summary">照着屏幕上的拼音打字，打对自动翻页；不经过选字，噪声更低</string>
+    <string name="probe_drill_title">把这句的拼音打出来（键盘请切到英文）</string>
+    <string name="probe_drill_hint">在这里输入拼音</string>
+    <string name="probe_drill_skip">跳过</string>
+    <string name="probe_drill_finish">结束</string>
+    <string name="probe_drill_done">已完成：%1$d 句</string>
 </resources>

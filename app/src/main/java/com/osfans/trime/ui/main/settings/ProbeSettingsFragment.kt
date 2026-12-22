@@ -13,6 +13,7 @@ import androidx.preference.PreferenceScreen
 import com.osfans.trime.R
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
+import com.osfans.trime.probe.PinyinDrillActivity
 import com.osfans.trime.probe.ProbeRecorder
 import com.osfans.trime.probe.TranscribeActivity
 import com.osfans.trime.util.addPreference
@@ -59,6 +60,12 @@ class ProbeSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInstanc
             summary = R.string.probe_task_summary,
         ) {
             startActivity<TranscribeActivity>()
+        }
+        screen.addPreference(
+            R.string.probe_drill,
+            summary = R.string.probe_drill_summary,
+        ) {
+            startActivity<PinyinDrillActivity>()
         }
         screen.addPreference(R.string.probe_clear) {
             AlertDialog

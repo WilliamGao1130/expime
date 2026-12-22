@@ -248,8 +248,9 @@ def keystroke_labels(presses, rows):
             if groups:
                 # 清空时剩下的字在串最左，排在已删除段之前
                 groups[-1]["removed"] = list(pending) + groups[-1]["removed"]
+                groups[-1]["wholesale"] = True
             else:
-                groups.append({"removed": list(pending), "typed": []})
+                groups.append({"removed": list(pending), "typed": [], "wholesale": True})
         pending.clear()
 
 
@@ -380,6 +381,14 @@ def keystroke_labels(presses, rows):
                     omissions += append_chars(added, mark="fill", into_group=False, at=head)
                 else:
                     append_chars(added, at=head)
+            # 重打的字数补齐被删段就结账，后面继续输入属于新内容，
+            # 否则一整句都会被拖进这一组的对齐里。整串重打例外：那要等本轮结束。
+            if (
+                groups
+                and not groups[-1].get("wholesale")
+                and len(groups[-1]["typed"]) >= len(groups[-1]["removed"])
+            ):
+                finalize(groups.pop())
         elif kind == "cm":
             # 清空后马上上屏且 commit 了正文，说明是正常上屏，不是删字
             settle_pending(True, (row.get("txt") or "").strip())
@@ -455,8 +464,14 @@ def edit_stats(rows):
 
 
 def transcribe_stats(rows):
-    ends = [row for row in rows if row.get("k") == "tk" and row.get("phase") == "end"]
-    aborts = [row for row in rows if row.get("k") == "tk" and row.get("phase") == "abort"]
+    ends = [
+        row for row in rows
+        if row.get("k") == "tk" and row.get("phase") == "end" and row.get("mode") != "py"
+    ]
+    aborts = [
+        row for row in rows
+        if row.get("k") == "tk" and row.get("phase") == "abort" and row.get("mode") != "py"
+    ]
     if not ends:
         return {"tasks": 0, "aborts": len(aborts)}
     lev = [row.get("lev", 0) for row in ends]
@@ -471,6 +486,74 @@ def transcribe_stats(rows):
     }
 
 
+def split_drill(rows):
+    """把拼音练习区段单独拿出来，并把 cm/dl 还原成组词快照。
+
+    练习模式下键盘是英文，每个字母直接上屏，没有 preedit。合成一串 cp 行之后，
+    击键判定完全复用自然输入那套逻辑，不必再写一份。
+    """
+    natural, drill = [], []
+    inside = False
+    buf = []
+
+    def snap(row, text):
+        drill.append({"t": row.get("t", 0), "s": row.get("s"), "k": "cp", "p": text, "syn": True})
+
+    for row in sorted(rows, key=lambda r: r.get("t", 0)):
+        kind = row.get("k")
+        if kind == "tk" and row.get("mode") == "py":
+            inside = row.get("phase") == "start"
+            if inside:
+                buf = []
+                drill.append(row)
+            else:
+                # 一句结束，给判定逻辑一个收官信号
+                drill.append(row)
+                drill.append({"t": row.get("t", 0), "s": row.get("s"), "k": "cm", "txt": "", "syn": True})
+            continue
+        if not inside:
+            natural.append(row)
+            continue
+        if kind == "cp":
+            # 英文模式下的空快照没有意义，合成的那份才是真的
+            continue
+        if kind == "cm":
+            for ch in row.get("txt") or "":
+                buf.append(ch)
+                snap(row, "".join(buf))
+            # 逐字母的 cm 不能留在流里：那会被当成一次组词结束，把删改切成两段
+        elif kind == "dl":
+            if row.get("dir", "b") == "b":
+                for _ in row.get("txt") or " ":
+                    if buf:
+                        buf.pop()
+                snap(row, "".join(buf))
+        else:
+            drill.append(row)
+    return natural, drill
+
+
+def drill_stats(rows):
+    ends = [r for r in rows if r.get("k") == "tk" and r.get("phase") == "end"]
+    aborts = [r for r in rows if r.get("k") == "tk" and r.get("phase") == "abort"]
+    if not ends:
+        return {"tasks": 0, "aborts": len(aborts)}
+    lev = [r.get("lev", 0) for r in ends]
+    lengths = [len(r.get("target", "")) for r in ends]
+    fixed = [r for r in ends if r.get("dev_at", -1) >= 0]
+    errors = [v for v in lev if v > 0]
+    return {
+        "tasks": len(ends),
+        "aborts": len(aborts),
+        "exact": sum(1 for v in lev if v == 0),
+        "error_tasks": len(errors),
+        "lev_per_char": sum(lev) / max(1, sum(lengths)),
+        "chars": sum(lengths),
+        "fixed_later": len(fixed),
+        "fix_positions": collections.Counter(r.get("dev_at") for r in fixed).most_common(6),
+    }
+
+
 def session_report(session, rows):
     layouts = index_layouts(rows)
     presses, quality = merge_presses(rows)
@@ -478,6 +561,7 @@ def session_report(session, rows):
     kinds = collections.Counter(row.get("k") for row in rows)
     used_layouts = collections.Counter(p["ly"] for p in presses if p["ly"])
     unknown = sum(1 for p in presses if p["ly"] not in layouts)
+    natural, drill = split_drill(rows)
     return {
         "session": session,
         "start": rows[0].get("t"),
@@ -492,7 +576,9 @@ def session_report(session, rows):
         "presses_without_layout": unknown,
         "keys": key_metrics(presses),
         "candidates": candidate_stats(rows),
-        "errors": error_report(presses, rows),
+        "errors": error_report(presses, natural),
+        "drill_errors": error_report(presses, drill),
+        "drill": drill_stats(drill),
         "edits": edit_stats(rows),
         "transcribe": transcribe_stats(rows),
     }
@@ -586,35 +672,55 @@ def render(reports):
                 f"{fmt_pct(m['very_near_edge'])} | {m['dur_median']:.0f}ms | {m['long_press']} |"
             )
         out.append("")
-        err = rep["errors"]
-        if err["bands"]:
+        out += band_block(rep["errors"], "击键定性（组词内精确对齐）")
+        out += band_block(rep["drill_errors"], "击键定性（拼音练习）")
+        d = rep["drill"]
+        if d["tasks"]:
             out += [
-                "### 击键定性（组词内精确对齐）",
+                "### 拼音练习",
                 "",
-                f"- 可判定 {err['judged']} 击，其中组词内补打 {err['omissions']} 处（漏按，不计入键位错误）",
-                f"- 另有 {err['drops']} 击是被删掉且没有重打的（主动删除，无法判断是不是误触，不计入换字率）",
-                "",
-                "| 距最近键边 | 判定 | 正常 | 换字 | 换字率 | 多打 | 补打 | 主动删除 |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+                f"- 完成 {d['tasks']} 句，跳过 {d['aborts']}，零错 {d['exact']}，"
+                f"中途改对的 {d['fixed_later']} 句",
+                f"- 共 {d['chars']} 个字母，每字母编辑距离 {d['lev_per_char']:.3f}",
             ]
-            names = {"edge": "<7%", "mid": "7–15%", "center": ">15%"}
-            for band in ("edge", "mid", "center"):
-                counter = err["bands"].get(band)
-                if not counter:
-                    continue
-                # 主动删除不进换字率的分母：它们和按键准不准无关
-                total = sum(count for kind, count in counter.items() if kind != "drop")
-                out.append(
-                    f"| {names[band]} | {total} | {counter['ok']} | {counter['sub']} | "
-                    f"{fmt_pct(counter['sub'] / total if total else 0)} | {counter['extra']} | "
-                    f"{counter['fill']} | {counter['drop']} |"
-                )
-            if err["pairs"]:
-                out += ["", "| 实际按到 → 本意 | 次数 |", "| --- | --- |"]
-                for (hit, aimed), count in err["pairs"]:
-                    out.append(f"| `{hit}` → `{aimed}` | {count} |")
+            if d["fix_positions"]:
+                spots = "、".join(f"第 {pos} 位×{n}" for pos, n in d["fix_positions"])
+                out.append(f"- 打错后改正的位置：{spots}")
             out.append("")
     return "\n".join(out)
+
+
+def band_block(err, title):
+    """按贴边档位把击键判定渲染成表格。自然输入和练习各用一次。"""
+    if not err["bands"]:
+        return []
+    out = [
+        f"### {title}",
+        "",
+        f"- 可判定 {err['judged']} 击，其中组词内补打 {err['omissions']} 处（漏按，不计入键位错误）",
+        f"- 另有 {err['drops']} 击是被删掉且没有重打的（主动删除，无法判断是不是误触，不计入换字率）",
+        "",
+        "| 距最近键边 | 判定 | 正常 | 换字 | 换字率 | 多打 | 补打 | 主动删除 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    names = {"edge": "<7%", "mid": "7–15%", "center": ">15%"}
+    for band in ("edge", "mid", "center"):
+        counter = err["bands"].get(band)
+        if not counter:
+            continue
+        # 主动删除不进换字率的分母：它们和按键准不准无关
+        total = sum(count for kind, count in counter.items() if kind != "drop")
+        out.append(
+            f"| {names[band]} | {total} | {counter['ok']} | {counter['sub']} | "
+            f"{fmt_pct(counter['sub'] / total if total else 0)} | {counter['extra']} | "
+            f"{counter['fill']} | {counter['drop']} |"
+        )
+    if err["pairs"]:
+        out += ["", "| 实际按到 → 本意 | 次数 |", "| --- | --- |"]
+        for (hit, aimed), count in err["pairs"]:
+            out.append(f"| `{hit}` → `{aimed}` | {count} |")
+    out.append("")
+    return out
 
 
 def main(argv):

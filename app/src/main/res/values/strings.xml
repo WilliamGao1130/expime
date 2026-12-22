@@ -292,4 +292,11 @@
     <string name="probe_task_next">Next</string>
     <string name="probe_task_finish">Finish</string>
     <string name="probe_task_done">Completed: %1$d</string>
+    <string name="probe_drill">Pinyin drill</string>
+    <string name="probe_drill_summary">Type the pinyin shown on screen; a correct line advances by itself</string>
+    <string name="probe_drill_title">Type the pinyin for this sentence (switch keyboard to English)</string>
+    <string name="probe_drill_hint">pinyin goes here</string>
+    <string name="probe_drill_skip">Skip</string>
+    <string name="probe_drill_finish">Finish</string>
+    <string name="probe_drill_done">Completed: %1$d</string>
 </resources>
