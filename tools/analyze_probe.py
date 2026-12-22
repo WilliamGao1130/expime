@@ -229,7 +229,15 @@ def keystroke_labels(presses, rows):
     labels = {}
     omissions = 0   # 插在已有字母之间的字母数（漏按后补打）
 
-    def append_chars(chars):
+    def append_chars(chars, mark=None, into_group=True, at=None):
+        """把新增字母挂到按下过的按键上，返回没能挂上的字符数。
+
+        mark 非空时顺手给这些按键打标签（用于"别处插进来的字"）；
+        into_group 为假时它们不参与当前删除组的对齐；
+        at 是插入位置——补打在串中间时不能直接追加到末尾。
+        """
+        missing = 0
+        picked = []
         for ch in chars:
             seq = None
             for index, (candidate, letter) in enumerate(unbound):
@@ -237,14 +245,34 @@ def keystroke_labels(presses, rows):
                     seq = candidate
                     unbound.pop(index)
                     break
-            stack.append((seq, ch))
-            if groups:
+            if seq is None:
+                missing += 1
+            elif mark:
+                labels[seq] = (mark, "")
+            picked.append((seq, ch))
+            if into_group and groups:
                 groups[-1]["typed"].append((seq, ch))
+        pos = len(stack) if at is None else at
+        stack[pos:pos] = picked
+        return missing
 
     def finalize(group):
         if not group["removed"]:
             return
-        ops = align_segments([c for _, c in group["removed"]], [c for _, c in group["typed"]])
+        deleted = [c for _, c in group["removed"]]
+        typed = [c for _, c in group["typed"]]
+        ops = align_segments(deleted, typed)
+        cost = len(ops["sub"]) + len(ops["del"]) + len(ops["ins"])
+        if cost > max(2, (len(deleted) + len(typed)) // 3):
+            # 差得太远，不是同一次修错（例如删光后改打另一个词）：
+            # 删掉的一律算多打，新打的一律算正常，不硬凑换字。
+            for seq, _ in group["removed"]:
+                if seq is not None:
+                    labels[seq] = ("extra", "")
+            for seq, _ in group["typed"]:
+                if seq is not None:
+                    labels[seq] = ("ok", "")
+            return
         for i, _ in ops["match"]:
             seq = group["removed"][i][0]
             if seq is not None:
@@ -252,7 +280,7 @@ def keystroke_labels(presses, rows):
         for i, j in ops["sub"]:
             seq = group["removed"][i][0]
             if seq is not None:
-                labels[seq] = ("sub", group["typed"][j][1])
+                labels[seq] = ("sub", typed[j])
         for i in ops["del"]:
             seq = group["removed"][i][0]
             if seq is not None:
@@ -267,7 +295,8 @@ def keystroke_labels(presses, rows):
             finalize(group)
         groups.clear()
         for seq, _ in stack:
-            if seq is not None:
+            # 已经定性过（例如补打）的不要被"整串正常"覆盖
+            if seq is not None and seq not in labels:
                 labels[seq] = ("ok", "")
         stack.clear()
         unbound.clear()
@@ -292,21 +321,25 @@ def keystroke_labels(presses, rows):
                 tail += 1
             removed = stack[head:len(stack) - tail] if tail else stack[head:]
             if removed and "".join(ch for _, ch in removed) == alive[head:len(alive) - tail]:
-                if groups:
+                if groups and groups[-1]["typed"]:
+                    # 这一组已经重打过又被删，算新的一次删改
                     finalize(groups.pop())
-                groups.append({"removed": list(removed), "typed": []})
+                if groups:
+                    # 连续退格：光标一路左移，新删掉的字符在原子串里排在旧删段之前
+                    groups[-1]["removed"] = list(removed) + groups[-1]["removed"]
+                else:
+                    groups.append({"removed": list(removed), "typed": []})
             else:
                 removed = []
             stack = stack[:head] + (stack[len(stack) - tail:] if tail else [])
             added = text[head:len(text) - tail] if tail else text[head:]
             if added:
-                # tail>0 表示插入点后面还有原有字母，即在已有组词串中间补打；
-                # 末尾继续输入（head 已吃掉整串）不算补打。
                 if not removed and tail > 0:
-                    omissions += len(added)
-                append_chars(added)
-            if not text:
-                close_trial()
+                    # 光标移到串中间补打是另一次操作：这些字母不进当前删除组，
+                    # 否则会被拿去和之前删掉的字母错位对齐。绑定不到按键的仍计入漏按。
+                    omissions += append_chars(added, mark="fill", into_group=False, at=head)
+                else:
+                    append_chars(added, at=head)
         elif kind == "cm":
             close_trial()
     close_trial()
@@ -328,11 +361,13 @@ def error_report(presses, rows):
         bands[band][kind] += 1
         if kind == "sub" and aimed:
             pairs[(press["label"], aimed)] += 1
+    fills = sum(1 for kind, _ in labels.values() if kind == "fill")
     return {
         "bands": bands,
         "pairs": pairs.most_common(8),
         "judged": len(labels),
-        "omissions": omissions,
+        # 补打 = 挂到按键上的中间插字 + 没能挂上按键的插字
+        "omissions": omissions + fills,
     }
 
 
