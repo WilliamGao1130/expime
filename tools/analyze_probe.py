@@ -224,10 +224,34 @@ def keystroke_labels(presses, rows):
     """
     known = {p["seq"] for p in presses}
     stack = []      # 组词串里现存的击键
+    pending = []    # 组词串被清空时挪出来的击键，等下一个事件定性
     unbound = []    # 已按下、还没出现在组词串里的击键
     groups = []     # 待配对的删除组
     labels = {}
     omissions = 0   # 插在已有字母之间的字母数（漏按后补打）
+
+    def settle_pending(by_commit, committed=""):
+        """清空后暂存的击键：上屏了就算正常，否则算被删掉。
+
+        逻辑上区分"上屏清空"和"删光重打"只有一个可靠信号——清空之后紧跟的是
+        cm 还是继续按键，所以决策必须推迟到看下一个事件。
+        """
+        if not pending:
+            return
+        if by_commit:
+            for seq, _ in pending:
+                if seq is not None:
+                    labels[seq] = ("ok", "") if committed else ("drop", "")
+        else:
+            if groups and groups[-1]["typed"]:
+                finalize(groups.pop())
+            if groups:
+                # 清空时剩下的字在串最左，排在已删除段之前
+                groups[-1]["removed"] = list(pending) + groups[-1]["removed"]
+            else:
+                groups.append({"removed": list(pending), "typed": []})
+        pending.clear()
+
 
     def append_chars(chars, mark=None, into_group=True, at=None):
         """把新增字母挂到按下过的按键上，返回没能挂上的字符数。
@@ -261,14 +285,21 @@ def keystroke_labels(presses, rows):
             return
         deleted = [c for _, c in group["removed"]]
         typed = [c for _, c in group["typed"]]
+        if not typed:
+            # 删了没重打：可能打多了，也可能只是这段话不要了。两者无法区分，
+            # 单列 drop，既不算换字也不算多打。
+            for seq, _ in group["removed"]:
+                if seq is not None:
+                    labels[seq] = ("drop", "")
+            return
         ops = align_segments(deleted, typed)
         cost = len(ops["sub"]) + len(ops["del"]) + len(ops["ins"])
         if cost > max(2, (len(deleted) + len(typed)) // 3):
-            # 差得太远，不是同一次修错（例如删光后改打另一个词）：
-            # 删掉的一律算多打，新打的一律算正常，不硬凑换字。
+            # 差得太远，不是同一次修错（例如删掉一个词改打另一个词）：
+            # 旧的一律记 drop，新的照常，不硬凑换字。
             for seq, _ in group["removed"]:
                 if seq is not None:
-                    labels[seq] = ("extra", "")
+                    labels[seq] = ("drop", "")
             for seq, _ in group["typed"]:
                 if seq is not None:
                     labels[seq] = ("ok", "")
@@ -304,11 +335,20 @@ def keystroke_labels(presses, rows):
     for row in sorted(rows, key=lambda r: r.get("t", 0)):
         kind = row.get("k")
         if kind == "kd":
+            settle_pending(False)
             label = (row.get("label") or "").lower()
             if row.get("seq") in known and len(label) == 1 and label.isascii() and label.isalpha():
                 unbound.append((row["seq"], label))
         elif kind == "cp":
             text = preedit_letters(row.get("p", ""))
+            if not text:
+                # 组词串清空有两种原因：上屏前的正常清空，或用户把字删光。
+                # 此刻还分不清，先把现存按键挪进 pending，等下一个事件定案。
+                if stack:
+                    pending.extend(stack)
+                    stack = []
+                continue
+            settle_pending(False)
             alive = "".join(ch for _, ch in stack)
             head = 0
             while head < min(len(alive), len(text)) and alive[head] == text[head]:
@@ -341,7 +381,10 @@ def keystroke_labels(presses, rows):
                 else:
                     append_chars(added, at=head)
         elif kind == "cm":
+            # 清空后马上上屏且 commit 了正文，说明是正常上屏，不是删字
+            settle_pending(True, (row.get("txt") or "").strip())
             close_trial()
+    settle_pending(False)
     close_trial()
     return labels, omissions
 
@@ -362,12 +405,14 @@ def error_report(presses, rows):
         if kind == "sub" and aimed:
             pairs[(press["label"], aimed)] += 1
     fills = sum(1 for kind, _ in labels.values() if kind == "fill")
+    drops = sum(1 for kind, _ in labels.values() if kind == "drop")
     return {
         "bands": bands,
         "pairs": pairs.most_common(8),
-        "judged": len(labels),
+        "judged": len(labels) - drops,
         # 补打 = 挂到按键上的中间插字 + 没能挂上按键的插字
         "omissions": omissions + fills,
+        "drops": drops,
     }
 
 
@@ -547,19 +592,22 @@ def render(reports):
                 "### 击键定性（组词内精确对齐）",
                 "",
                 f"- 可判定 {err['judged']} 击，其中组词内补打 {err['omissions']} 处（漏按，不计入键位错误）",
+                f"- 另有 {err['drops']} 击是被删掉且没有重打的（主动删除，无法判断是不是误触，不计入换字率）",
                 "",
-                "| 距最近键边 | 判定 | 正常 | 换字 | 换字率 | 多打 | 补打 |",
-                "| --- | --- | --- | --- | --- | --- | --- |",
+                "| 距最近键边 | 判定 | 正常 | 换字 | 换字率 | 多打 | 补打 | 主动删除 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
             names = {"edge": "<7%", "mid": "7–15%", "center": ">15%"}
             for band in ("edge", "mid", "center"):
                 counter = err["bands"].get(band)
                 if not counter:
                     continue
-                total = sum(counter.values())
+                # 主动删除不进换字率的分母：它们和按键准不准无关
+                total = sum(count for kind, count in counter.items() if kind != "drop")
                 out.append(
                     f"| {names[band]} | {total} | {counter['ok']} | {counter['sub']} | "
-                    f"{fmt_pct(counter['sub'] / total)} | {counter['extra']} | {counter['fill']} |"
+                    f"{fmt_pct(counter['sub'] / total if total else 0)} | {counter['extra']} | "
+                    f"{counter['fill']} | {counter['drop']} |"
                 )
             if err["pairs"]:
                 out += ["", "| 实际按到 → 本意 | 次数 |", "| --- | --- |"]
