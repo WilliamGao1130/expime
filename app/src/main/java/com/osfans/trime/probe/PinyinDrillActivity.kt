@@ -168,8 +168,7 @@ class PinyinDrillActivity : AppCompatActivity() {
         if (drills.isEmpty()) finish()
     }
 
-    private fun normalize(text: String): String =
-        text.lowercase().filter { it in 'a'..'z' }
+    private fun normalize(text: String): String = text.lowercase().filter { it in 'a'..'z' }
 
     private fun highlight(typed: String) {
         if (cursor !in order.indices) return
