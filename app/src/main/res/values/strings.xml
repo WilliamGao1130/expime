@@ -298,5 +298,7 @@
     <string name="probe_drill_hint">pinyin goes here</string>
     <string name="probe_drill_skip">Skip</string>
     <string name="probe_drill_finish">Finish</string>
+    <string name="probe_drill_status">IME ok | %1$d keys, %2$d commits logged</string>
+    <string name="probe_drill_wrong_ime">Active IME is %1$s, not this app, so nothing is logged</string>
     <string name="probe_drill_done">Completed: %1$d</string>
 </resources>

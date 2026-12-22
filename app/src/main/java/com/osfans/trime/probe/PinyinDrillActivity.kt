@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
@@ -56,8 +57,23 @@ class PinyinDrillActivity : AppCompatActivity() {
     private lateinit var pyView: TextView
     private lateinit var input: EditText
     private lateinit var progressView: TextView
+    private lateinit var statusView: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val advance = Runnable { nextTask() }
+    private val status = object : Runnable {
+        override fun run() {
+            val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
+            val counts = ProbeRecorder.eventCounts()
+            val wrong = !ime.startsWith(packageName)
+            statusView.text = if (wrong) {
+                getString(R.string.probe_drill_wrong_ime, ime.substringBefore('/'))
+            } else {
+                getString(R.string.probe_drill_status, counts["kd"] ?: 0, counts["cm"] ?: 0)
+            }
+            statusView.setTextColor(if (wrong) Color.parseColor("#E53935") else Color.parseColor("#9E9E9E"))
+            handler.postDelayed(this, 1000)
+        }
+    }
 
     private val current: Drill get() = drills[order[cursor]]
 
@@ -127,6 +143,12 @@ class PinyinDrillActivity : AppCompatActivity() {
         }
         root.addView(progressView)
 
+        statusView = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, pad / 4, 0, 0)
+        }
+        root.addView(statusView)
+
         setContentView(root)
 
         input.addTextChangedListener(
@@ -153,6 +175,7 @@ class PinyinDrillActivity : AppCompatActivity() {
 
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         nextTask()
+        handler.post(status)
     }
 
     private fun loadDrills() {
@@ -228,6 +251,7 @@ class PinyinDrillActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(advance)
+        handler.removeCallbacks(status)
         if (active) {
             active = false
             ProbeRecorder.onTaskAbort(taskId, current.target, normalize(input.text.toString()), "py")

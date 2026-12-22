@@ -75,8 +75,12 @@ object ProbeRecorder {
     @Volatile private var lastCandidateSel = -1
 
     private val queue = LinkedBlockingQueue<String>()
+    private val counters = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val layoutSig = WeakHashMap<Keyboard, String>()
     private val emittedLayouts = mutableSetOf<String>()
+
+    /** 本次进程内各事件的条数，练习界面用它显示"到底有没有记进来"。 */
+    fun eventCounts(): Map<String, Int> = HashMap(counters)
 
     fun init(context: Context) {
         if (initialized) return
@@ -123,6 +127,7 @@ object ProbeRecorder {
             put("k", kind)
             body()
         }
+        counters[kind] = (counters[kind] ?: 0) + 1
         queue.offer(obj.toString())
     }
 

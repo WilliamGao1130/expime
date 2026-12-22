@@ -24,8 +24,8 @@ android {
         applicationId = "cn.org.bluepowerrobotics.expime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 20270104
-        versionName = "3.3.14-expime4"
+        versionCode = 20270105
+        versionName = "3.3.14-expime5"
 
         multiDexEnabled = true
         buildConfigField("String", "BUILDER", "\"${project.builder}\"")
