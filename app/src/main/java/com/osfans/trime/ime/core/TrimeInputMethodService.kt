@@ -784,7 +784,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         lastCommittedText = text
         composingText = ""
-        ProbeRecorder.onCommit(text, ic.getSelectionStart())
+        ProbeRecorder.onCommit(text, ProbeRecorder.cursorOffset(ic), ProbeRecorder.hasTextAfter(ic))
         InputFeedbackManager.textCommitSpeak(text)
     }
 

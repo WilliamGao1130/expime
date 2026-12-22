@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import com.osfans.trime.BuildConfig
 import com.osfans.trime.core.Candidates
 import com.osfans.trime.data.prefs.AppPrefs
@@ -49,6 +50,7 @@ object ProbeRecorder {
 
     /** Trime 在组词串里用这个字符标出光标位置。 */
     private const val CARET = '‸'
+    private const val EDITOR_PROBE_CHARS = 4096
 
     @Volatile private var initialized = false
     @Volatile private var session = ""
@@ -321,13 +323,27 @@ object ProbeRecorder {
         }
     }
 
-    fun onCommit(text: String, cursor: Int) {
+    /**
+     * InputConnection 没有读取光标的接口，只能数光标前的字符。
+     * 超过 [EDITOR_PROBE_CHARS] 的长文会被截断，此时返回 -1 表示"位置未知"。
+     */
+    fun cursorOffset(connection: InputConnection?): Int = runCatching {
+        connection?.getTextBeforeCursor(EDITOR_PROBE_CHARS, 0)?.length ?: -1
+    }.getOrDefault(-1)
+
+    /** 光标之后还有没有字符，用来区分"改在中间"和"改在末尾"。 */
+    fun hasTextAfter(connection: InputConnection?): Boolean = runCatching {
+        !connection?.getTextAfterCursor(1, 0).isNullOrEmpty()
+    }.getOrDefault(false)
+
+    fun onCommit(text: String, cursor: Int, hasTail: Boolean) {
         if (!canRecord(2)) return
         val picked = lastCandidateTexts.indexOf(text)
         emit("cm", 2) {
             put("txt", text)
             put("len", text.length)
             put("cur", cursor)
+            if (hasTail) put("tail", true)
             if (picked >= 0) {
                 put("cwid", candidateBatch)
                 put("ci", picked)
@@ -337,12 +353,13 @@ object ProbeRecorder {
     }
 
     /** Character removed from the editor by a delete key. */
-    fun onDelete(backward: Boolean, text: CharSequence?, cursor: Int) {
+    fun onDelete(backward: Boolean, text: CharSequence?, cursor: Int, hasTail: Boolean) {
         if (!canRecord(2)) return
         emit("dl", 2) {
             put("dir", if (backward) "b" else "f")
             put("txt", text?.toString() ?: "")
             put("cur", cursor)
+            if (hasTail) put("tail", true)
             if (text.isNullOrEmpty()) put("empty", true)
         }
     }

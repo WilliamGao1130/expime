@@ -396,7 +396,12 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                 }
                 val ic = service.currentInputConnection ?: return
                 val text = if (backward) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
-                ProbeRecorder.onDelete(backward, text, ic.getSelectionStart())
+                ProbeRecorder.onDelete(
+                    backward,
+                    text,
+                    ProbeRecorder.cursorOffset(ic),
+                    ProbeRecorder.hasTextAfter(ic),
+                )
             }
 
             override fun onKey(
