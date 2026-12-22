@@ -53,15 +53,25 @@ object ProbeRecorder {
     private const val EDITOR_PROBE_CHARS = 4096
 
     @Volatile private var initialized = false
+
     @Volatile private var session = ""
+
     @Volatile private var passwordField = false
+
     @Volatile private var fileIndex = 0
+
     @Volatile private var keySeq = 0L
+
     @Volatile private var lastPreedit = ""
+
     @Volatile private var pendingBackspace = false
+
     @Volatile private var pendingCaret = 0
+
     @Volatile private var candidateBatch = 0
+
     @Volatile private var lastCandidateTexts: List<String> = emptyList()
+
     @Volatile private var lastCandidateSel = -1
 
     private val queue = LinkedBlockingQueue<String>()
@@ -98,8 +108,7 @@ object ProbeRecorder {
         AppPrefs.defaultInstance().probe.level.getValue().ordinal + 1
     }.getOrDefault(1)
 
-    private fun canRecord(minLevel: Int): Boolean =
-        initialized && !passwordField && level() >= minLevel && enabled()
+    private fun canRecord(minLevel: Int): Boolean = initialized && !passwordField && level() >= minLevel && enabled()
 
     private fun emit(
         kind: String,
@@ -123,11 +132,13 @@ object ProbeRecorder {
         val cls = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         return when (cls) {
-            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_TEXT ->
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
 
             InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+
             else -> false
         }
     }
@@ -424,8 +435,7 @@ object ProbeRecorder {
 
     // ------------------------------------------------------------------ files
 
-    private fun dir(context: Context): File =
-        (context.getExternalFilesDir("probe") ?: File(context.filesDir, "probe")).apply { mkdirs() }
+    private fun dir(context: Context): File = (context.getExternalFilesDir("probe") ?: File(context.filesDir, "probe")).apply { mkdirs() }
 
     private fun nextFile(context: Context): File {
         val index = fileIndex++
@@ -474,11 +484,10 @@ object ProbeRecorder {
         }
     }
 
-    fun files(context: Context): List<File> =
-        dir(context).listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".jsonl") }
-            ?.sortedBy { it.name }
-            .orEmpty()
+    fun files(context: Context): List<File> = dir(context).listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".jsonl") }
+        ?.sortedBy { it.name }
+        .orEmpty()
 
     fun stats(context: Context): Pair<Int, Long> {
         val list = files(context)
