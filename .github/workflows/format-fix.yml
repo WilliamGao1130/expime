@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 BluePower Robotics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Runs spotlessApply on CI (the runner can reach the plugin portal, the local
+# sandbox cannot) and pushes the result to the `format-fix` branch. The branch
+# is never merged: it only carries the formatter output.
+name: Format fix
+
+on:
+  workflow_dispatch:
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Apply spotless
+        run: ./gradlew spotlessApply --no-daemon
+
+      - name: Push result
+        run: |
+          git config user.name "EXPIME Bot"
+          git config user.email "expime-bot@users.noreply.github.com"
+          git checkout -b format-fix
+          git add -A
+          git commit -m "style: apply spotless" || echo "nothing to format"
+          git push -f origin format-fix
