@@ -294,6 +294,7 @@
     <string name="probe_drill_hint">在这里输入拼音</string>
     <string name="probe_drill_skip">跳过</string>
     <string name="probe_drill_finish">结束</string>
+    <string name="probe_drill_no_keys">输入框有字、EXPIME 却没收到任何按键：现在用的是别的输入法。请在键盘上切到英文（不是切换输入法）</string>
     <string name="probe_drill_status">输入法 OK｜已记录 %1$d 次按键、%2$d 次上屏</string>
     <string name="probe_drill_wrong_ime">当前输入法是 %1$s，不是本应用，按键不会被记录</string>
     <string name="probe_drill_done">已完成：%1$d 句</string>

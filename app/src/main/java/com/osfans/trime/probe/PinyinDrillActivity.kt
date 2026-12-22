@@ -52,6 +52,8 @@ class PinyinDrillActivity : AppCompatActivity() {
     private var completed = 0
     private var deviation = -1
     private var deviationText = ""
+    /// 文字进了输入框，但键盘一次都没上报按键——说明用的是别的输入法
+    private var foreignIme = false
 
     private lateinit var zhView: TextView
     private lateinit var pyView: TextView
@@ -65,12 +67,14 @@ class PinyinDrillActivity : AppCompatActivity() {
             val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
             val counts = ProbeRecorder.eventCounts()
             val wrong = !ime.startsWith(packageName)
-            statusView.text = if (wrong) {
-                getString(R.string.probe_drill_wrong_ime, ime.substringBefore('/'))
-            } else {
-                getString(R.string.probe_drill_status, counts["kd"] ?: 0, counts["cm"] ?: 0)
+            statusView.text = when {
+                foreignIme -> getString(R.string.probe_drill_no_keys)
+                wrong -> getString(R.string.probe_drill_wrong_ime, ime.substringBefore('/'))
+                else -> getString(R.string.probe_drill_status, counts["kd"] ?: 0, counts["cm"] ?: 0)
             }
-            statusView.setTextColor(if (wrong) Color.parseColor("#E53935") else Color.parseColor("#9E9E9E"))
+            statusView.setTextColor(
+                if (foreignIme || wrong) Color.parseColor("#E53935") else Color.parseColor("#9E9E9E"),
+            )
             handler.postDelayed(this, 1000)
         }
     }
@@ -163,6 +167,10 @@ class PinyinDrillActivity : AppCompatActivity() {
                         return
                     }
                     highlight(typed)
+                    if ((ProbeRecorder.eventCounts()["kd"] ?: 0) == 0) {
+                        // 输入框有字、键盘层却零按键，只可能是别的输入法打进来的
+                        foreignIme = true
+                    }
                     // 打错又改回来时最终文本与目标一致，只有这里能留下痕迹
                     if (deviation < 0 && !current.target.startsWith(typed)) {
                         deviation = typed.commonPrefixWith(current.target).length
