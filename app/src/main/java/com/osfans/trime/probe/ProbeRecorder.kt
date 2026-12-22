@@ -48,6 +48,9 @@ object ProbeRecorder {
     private const val MAX_FILE_BYTES = 16L * 1024 * 1024
     private const val MAX_CANDIDATES = 20
 
+    /** 队列里的伪记录：让写线程关掉当前文件句柄。 */
+    private const val RESET_SENTINEL = "\u0000probe-reset"
+
     /** Trime 在组词串里用这个字符标出光标位置。 */
     private const val CARET = '‸'
     private const val EDITOR_PROBE_CHARS = 4096
@@ -469,6 +472,14 @@ object ProbeRecorder {
         try {
             while (true) {
                 val line = queue.take()
+                if (line == RESET_SENTINEL) {
+                    // 文件被清空了：继续写的会是已删除的 inode，必须丢掉句柄重开
+                    runCatching { out?.close() }
+                    out = null
+                    written = 0
+                    fileIndex = 0
+                    continue
+                }
                 if (out == null || written >= MAX_FILE_BYTES) {
                     runCatching { out?.close() }
                     out = runCatching {
@@ -531,5 +542,11 @@ object ProbeRecorder {
         return lines
     }
 
-    fun clear(context: Context): Boolean = files(context).all { it.delete() }
+    fun clear(context: Context): Boolean {
+        val deleted = files(context).all { it.delete() }
+        // 写线程还握着旧文件的句柄，不通知它重开的话，之后的数据会写进
+        // 已经删掉的文件里，从目录上完全看不到。
+        queue.offer(RESET_SENTINEL)
+        return deleted
+    }
 }
