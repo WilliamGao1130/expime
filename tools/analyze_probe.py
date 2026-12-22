@@ -300,7 +300,9 @@ def keystroke_labels(presses, rows):
             stack = stack[:head] + (stack[len(stack) - tail:] if tail else [])
             added = text[head:len(text) - tail] if tail else text[head:]
             if added:
-                if not removed and head < len(alive) - tail:
+                # tail>0 表示插入点后面还有原有字母，即在已有组词串中间补打；
+                # 末尾继续输入（head 已吃掉整串）不算补打。
+                if not removed and tail > 0:
                     omissions += len(added)
                 append_chars(added)
             if not text:
