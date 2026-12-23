@@ -273,6 +273,8 @@
     <string name="probe_enabled_summary">在本机记录按键命中区域与输入事件</string>
     <string name="probe_level">采集级别</string>
     <string name="probe_level_l1">L1：仅按键几何与时间</string>
+    <string name="probe_show_hit_area">显示按键命中范围</string>
+    <string name="probe_show_hit_area_summary">在键盘上画出实际可点边界（红）与视觉按键（蓝）</string>
     <string name="probe_level_l2">L2：另含文本与候选词</string>
     <string name="probe_level_l3">L3：另含应用与输入框类型</string>
     <string name="probe_export">导出采集数据</string>

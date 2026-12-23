@@ -459,6 +459,7 @@ class AppPrefs(
         companion object {
             const val ENABLED = "probe_enabled"
             const val LEVEL = "probe_level"
+            const val SHOW_HIT_AREA = "probe_show_hit_area"
         }
 
         enum class Level(override val stringRes: Int) : PreferenceDelegateEnum {
@@ -473,6 +474,12 @@ class AppPrefs(
             LEVEL,
             Level.L1,
             enableUiOn = { enabled.getValue() },
+        )
+        val showHitArea = switch(
+            R.string.probe_show_hit_area,
+            SHOW_HIT_AREA,
+            false,
+            R.string.probe_show_hit_area_summary,
         )
     }
 

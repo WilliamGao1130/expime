@@ -115,6 +115,11 @@ object ProbeRecorder {
         AppPrefs.defaultInstance().probe.level.getValue().ordinal + 1
     }.getOrDefault(1)
 
+    /** 调试用：是否在键盘上描出每键的实际可点范围。 */
+    fun hitAreaVisible(): Boolean = runCatching {
+        AppPrefs.defaultInstance().probe.showHitArea.getValue()
+    }.getOrDefault(false)
+
     private fun canRecord(minLevel: Int): Boolean = initialized && !passwordField && level() >= minLevel && enabled()
 
     private fun emit(

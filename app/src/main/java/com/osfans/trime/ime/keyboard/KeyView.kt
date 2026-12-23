@@ -311,6 +311,7 @@ class KeyView(
         super.onDraw(canvas)
 
         drawBackground(canvas, key)
+        if (ProbeRecorder.hitAreaVisible()) drawHitArea(canvas)
 
         val label = key.getLabel().let {
             if (it == "enter_labels") keyboardView.labelEnter else it
@@ -329,6 +330,38 @@ class KeyView(
         if (hint.isNotEmpty()) {
             drawSymbol(canvas, hint, isTop = false)
         }
+    }
+
+    /**
+     * 红框是触摸实际生效的范围（整个 View），蓝框是看得见的按键。
+     * 两者之间的空隙虽然不可见，但仍然会命中这个键。
+     */
+    private fun drawHitArea(canvas: Canvas) {
+        val stroke = 1.5f * resources.displayMetrics.density
+        val w = width.toFloat()
+        val h = height.toFloat()
+        hitAreaPaint.strokeWidth = stroke
+        canvas.drawRect(stroke / 2f, stroke / 2f, w - stroke / 2f, h - stroke / 2f, hitAreaPaint)
+        if (paddingLeft > 0 || paddingTop > 0 || paddingRight > 0 || paddingBottom > 0) {
+            visualAreaPaint.strokeWidth = stroke
+            canvas.drawRect(
+                paddingLeft + stroke / 2f,
+                paddingTop + stroke / 2f,
+                w - paddingRight - stroke / 2f,
+                h - paddingBottom - stroke / 2f,
+                visualAreaPaint,
+            )
+        }
+    }
+
+    private val hitAreaPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        color = 0x8CFF4040.toInt()
+    }
+
+    private val visualAreaPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        color = 0x8C40C8FF.toInt()
     }
 
     private fun drawBackground(canvas: Canvas, k: Key) {
