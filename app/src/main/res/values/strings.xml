@@ -279,6 +279,8 @@
     <string name="probe_level_l1">L1: key geometry and timing</string>
     <string name="probe_show_hit_area">Show hit areas</string>
     <string name="probe_show_hit_area_summary">Outline the touchable bounds (red) and the visible key (blue) on the keyboard</string>
+    <string name="probe_remap_boundaries">Reassign key boundaries</string>
+    <string name="probe_remap_boundaries_summary">Shift the touch boundary between neighbouring keys using measured touch positions; the visible keys stay put</string>
     <string name="probe_level_l2">L2: also text and candidates</string>
     <string name="probe_level_l3">L3: also app and field type</string>
     <string name="probe_export">Export collected data</string>

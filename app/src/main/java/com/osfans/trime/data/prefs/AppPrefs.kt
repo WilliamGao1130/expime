@@ -460,6 +460,7 @@ class AppPrefs(
             const val ENABLED = "probe_enabled"
             const val LEVEL = "probe_level"
             const val SHOW_HIT_AREA = "probe_show_hit_area"
+            const val REMAP_BOUNDARIES = "probe_remap_boundaries"
         }
 
         enum class Level(override val stringRes: Int) : PreferenceDelegateEnum {
@@ -480,6 +481,12 @@ class AppPrefs(
             SHOW_HIT_AREA,
             false,
             R.string.probe_show_hit_area_summary,
+        )
+        val remapBoundaries = switch(
+            R.string.probe_remap_boundaries,
+            REMAP_BOUNDARIES,
+            false,
+            R.string.probe_remap_boundaries_summary,
         )
     }
 

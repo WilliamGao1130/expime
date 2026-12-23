@@ -331,6 +331,31 @@ class Keyboard(
                 }
             }
 
+            // 依据实测落点重新分配相邻键之间的触摸边界。extraWidth 只改变触摸范围，
+            // 视觉位置由 padding 同步补偿，所以键的外观不受影响。
+            if (AppPrefs.defaultInstance().probe.remapBoundaries.getValue()) {
+                val limit = horizontalGap / 2
+                val plan = mapOf(
+                    "e|r" to context.dp(6),
+                    "r|t" to context.dp(-6),
+                    "b|n" to context.dp(-4),
+                    "u|i" to context.dp(-6),
+                    "q|w" to context.dp(-6),
+                )
+                mKeys.groupBy { it.row }.forEach { (_, keysInRow) ->
+                    val sorted = keysInRow.sortedBy { it.x }
+                    for (i in 0 until sorted.size - 1) {
+                        val left = sorted[i]
+                        val right = sorted[i + 1]
+                        if (abs(left.x + left.width - right.x) > 1) continue
+                        val delta = plan["${left.getLabel()}|${right.getLabel()}".lowercase()] ?: continue
+                        val d = delta.coerceIn(-limit, limit)
+                        left.extraWidthRight += d
+                        right.extraWidthLeft -= d
+                    }
+                }
+            }
+
             mKeys.lastOrNull()?.edgeFlags = mKeys.lastOrNull()?.edgeFlags?.or(EDGE_RIGHT) ?: 0
 
             height = yPos + currentRowHeight
